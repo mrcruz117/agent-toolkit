@@ -6,7 +6,7 @@ Source of truth for personal agent tooling across devices and coding harnesses.
 
 ```text
 global/
-  claude/CLAUDE.md
+  deprecated/CLAUDE.md
   codex/AGENTS.md
 skills/
   deprecated/
