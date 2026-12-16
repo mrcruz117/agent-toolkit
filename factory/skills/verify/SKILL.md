@@ -24,5 +24,5 @@ One bug ticket per distinct failure. Check for an existing one first. Each has: 
 Kill only what you started. Evidence survives cleanup.
 
 ## Verdict
-Post on the spec: PASS or FAIL, evidence (screenshots, terminal output, app logs), bugs filed. PASS → the coordinator promotes. FAIL → bugs get fixed, then verify runs again.
+Post on the spec: PASS or FAIL, evidence (screenshots, terminal output, app logs), bugs filed. PASS → set status `factory-verify` = success on the commit you verified; the coordinator promotes. FAIL → bugs get fixed, then verify runs again.
 Then one line + link to the coordinator.
