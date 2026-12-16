@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[ $# -ge 1 ] || { echo "usage: install.sh <repo-name> [gate|gemini]" >&2; exit 2; }
+[ $# -eq 1 ] || { echo "usage: install.sh <repo-name>" >&2; exit 2; }
 NAME=$1
-WORKER=${2:-gate}
-GATE=$(cd "$(dirname "$0")" && pwd)/$WORKER.sh
+SCRIPT=$(cd "$(dirname "$0")" && pwd)/factory.sh
 DIR=$HOME/.factory
-LABEL=com.factory.$WORKER.$NAME
+LABEL=com.factory.$NAME
 PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
 [ -f "$DIR/$NAME.env" ] || { echo "missing $DIR/$NAME.env" >&2; exit 1; }
 [ -f "$DIR/gate-app.pem" ] || { echo "missing $DIR/gate-app.pem" >&2; exit 1; }
@@ -19,15 +18,15 @@ cat > "$PLIST" <<PLIST
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$GATE</string><string>$NAME</string></array>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$SCRIPT</string><string>$NAME</string></array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>$path</string></dict>
   <key>StartInterval</key><integer>60</integer>
   <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>$DIR/$WORKER-$NAME.out</string>
-  <key>StandardErrorPath</key><string>$DIR/$WORKER-$NAME.err</string>
+  <key>StandardOutPath</key><string>$DIR/factory-$NAME.out</string>
+  <key>StandardErrorPath</key><string>$DIR/factory-$NAME.err</string>
 </dict>
 </plist>
 PLIST
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "installed $LABEL; log: $DIR/$WORKER-$NAME.log"
+echo "installed $LABEL; log: $DIR/factory-$NAME.log"
