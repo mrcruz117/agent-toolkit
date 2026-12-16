@@ -118,8 +118,11 @@ run_review() {
     jq -rs '
       (first(.[] | select(.type == "thread.started") | .thread_id) // "") as $id |
       (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "Codex ended without an answer.") as $a |
-      "\($id)\n\($a)"')
-  local id=${out%%$'\n'*}
+      ([.[] | select(.type == "turn.completed") | .usage] | "in=\(map(.input_tokens // 0) | add // 0) cached=\(map(.cached_input_tokens // 0) | add // 0) out=\(map(.output_tokens // 0) | add // 0) reasoning=\(map(.reasoning_output_tokens // 0) | add // 0)") as $u |
+      "\($id)\n\($u)\n\($a)"')
+  local id=${out%%$'\n'*} usage
+  out=${out#*$'\n'}
+  usage=${out%%$'\n'*}
   answer=${out#*$'\n'}
   verdict=$(printf '%s\n' "$answer" | sed '/^[[:space:]]*$/d' | tail -1)
   api "repos/$REPO/pulls/$n/reviews" -f event=COMMENT \
@@ -127,6 +130,7 @@ run_review() {
 
 $answer" --silent
   log "#$n review end ${sha:0:7} $(( $(date +%s) - start ))s ${verdict:-no verdict}"
+  log "#$n review tokens ${sha:0:7} thread=$id $usage"
   case $verdict in
     "VERDICT: PASS") set_status "$sha" success PASS && merge "$n" "$sha" squash && delete_head "$n" ;;
     "VERDICT: FAIL") set_status "$sha" failure FAIL ;;
