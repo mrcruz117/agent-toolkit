@@ -90,8 +90,11 @@ ticket_of() {
 }
 
 fail_rounds() {
+  local since
+  since=$(api "repos/$REPO/issues/$1/comments?per_page=100" \
+    --jq '[.[] | select(.body | startswith("**Codex review** stopped after")) | .created_at] | last // ""')
   api "repos/$REPO/pulls/$1/reviews?per_page=100" \
-    --jq '[.[] | select((.body | startswith("**Codex review**")) and (.body | rtrimstr("\n") | endswith("VERDICT: FAIL")))] | length'
+    --jq "[.[] | select(.submitted_at > \"$since\") | select((.body | startswith(\"**Codex review**\")) and (.body | rtrimstr(\"\\n\") | endswith(\"VERDICT: FAIL\")))] | length"
 }
 
 review_prompt() {
