@@ -24,5 +24,5 @@ For each: evidence (links), cost (rounds, hours), and one fix. Prefer a check ov
 ## Report
 Comment on the pinned `retro` issue:
 1. Status: tickets merged, review rounds per PR, parked count, verify pass/fail, each vs last retro.
-2. Waiting on the human: open `parked` items and strategic calls.
+2. Waiting on the human: strategic calls.
 3. Findings, worst first, max 5. Already reported and still happening → one line: still recurring since <link>, cost so far.
