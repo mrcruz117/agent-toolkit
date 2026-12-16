@@ -250,7 +250,13 @@ step_rulesets() {
 
 sync_branch "$DEFAULT"
 step_integration
-if git -C "$CHECKOUT" ls-remote --exit-code -q origin "refs/heads/$INTEGRATION" >/dev/null; then
+if [ "$(api "repos/$REPO/compare/$DEFAULT...$INTEGRATION" --jq .ahead_by)" = 0 ]; then
+  if [ "$(api "repos/$REPO/compare/$DEFAULT...$INTEGRATION" --jq .behind_by)" = 0 ]; then ok "$INTEGRATION matches $DEFAULT"
+  elif changed "fast-forward $INTEGRATION to $DEFAULT"; then
+    GH_TOKEN=$(app_token) api -X PATCH "repos/$REPO/git/refs/heads/$INTEGRATION" \
+      -f sha="$(api "repos/$REPO/git/ref/heads/$DEFAULT" --jq .object.sha)" -F force=false --silent || fail "fast-forward $INTEGRATION"
+  fi
+else
   sync_branch "$INTEGRATION"
 fi
 step_labels
