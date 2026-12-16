@@ -83,7 +83,6 @@ Slice the spec into tracer bullets:
 - Each fits one fresh thread and lands as one PR.
 - Prefactoring first. Wide mechanical refactors: expand, migrate in batches, contract.
 - Publish blockers first, so "Blocked by" points at real issues.
-- A ticket that uses or documents another ticket's behavior is blocked by it.
 
 ```
 Spec: #<n>
