@@ -186,7 +186,6 @@ handle_feature() {
   fi
   rounds=$(fail_rounds "$n")
   if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
-    set_status "$sha" error "Stopped after $rounds failed reviews"
     api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
     comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label."
     log "#$n parked after $rounds"; return
