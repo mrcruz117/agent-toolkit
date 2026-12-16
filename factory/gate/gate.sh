@@ -26,14 +26,16 @@ trap 'rmdir "$LOCK"' EXIT
 
 GH_TOKEN=$(timeout 60 "$FACTORY/gate/token.sh" "$REPO" "$APP_ID" "$DIR/gate-app.pem") || { log "token failed"; exit 1; }
 export GH_TOKEN GH_REPO=$REPO
+BOT="${APP_SLUG:?}[bot]"
 api() { timeout 60 gh api "$@"; }
 
 set_status() { api "repos/$REPO/statuses/$1" -f state="$2" -f context=codex-review -f description="$3" --silent; }
 comment() { api "repos/$REPO/issues/$1/comments" -f body="$2" --silent; }
 
 latest_status() {
+  local who=${3:-}
   api "repos/$REPO/commits/$1/statuses?per_page=100" \
-    --jq "[.[] | select(.context == \"$2\")][0] | if . then \"\(.state) \(.updated_at)\" else \"none -\" end"
+    --jq "[.[] | select(.context == \"$2\" and (\"$who\" == \"\" or .creator.login == \"$who\"))][0] | if . then \"\(.state) \(.updated_at)\" else \"none -\" end"
 }
 
 age() { echo $(( $(date +%s) - $(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$1" +%s) )); }
@@ -109,7 +111,7 @@ delete_head() {
 
 handle_feature() {
   local n=$1 sha=$2 body=$3 st stamp ticket rounds behind
-  read -r st stamp <<<"$(latest_status "$sha" codex-review)"
+  read -r st stamp <<<"$(latest_status "$sha" codex-review "$BOT")"
   case $st in
     success) merge "$n" "$sha" squash && delete_head "$n"; return ;;
     failure) return ;;
@@ -147,7 +149,7 @@ handle_promotion() {
   [ "$head" = "$INTEGRATION" ] || return
   read -r st stamp <<<"$(latest_status "$sha" factory-verify)"
   [ "$st" = success ] || return
-  read -r st stamp <<<"$(latest_status "$sha" codex-review)"
+  read -r st stamp <<<"$(latest_status "$sha" codex-review "$BOT")"
   [ "$st" = success ] || set_status "$sha" success "Verified feature; promoting"
   merge "$n" "$sha" merge
 }
