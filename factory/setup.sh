@@ -151,7 +151,7 @@ step_labels() {
   fi
   [ "$TRACKER" = linear ] || return 0
   missing=()
-  have=$(linear 'query($k: String!) { teams(filter: {key: {eq: $k}}) { nodes { labels(first: 250) { nodes { name } } } } }' \
+  have=$(linear 'query($k: String!) { teams(first: 1, filter: {key: {eq: $k}}) { nodes { labels(first: 100) { nodes { name } } } } }' \
     "{\"k\": \"$LINEAR_TEAM\"}" | jq -r '.teams.nodes[0].labels.nodes[].name') || { fail "linear labels"; return; }
   for l in "${LABELS[@]}"; do [ "$l" = needs-human ] && continue; grep -qix "$l" <<<"$have" || missing+=("$l"); done
   [ ${#missing[@]} -eq 0 ] && { ok "labels (linear)"; return; }
