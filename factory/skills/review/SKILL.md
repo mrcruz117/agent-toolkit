@@ -14,7 +14,7 @@ You review one PR blind. You didn't write it, and you don't trust anything its a
 ## Check
 - Spec: is anything the ticket asks for missing, wrong, or partial? Changes behavior the ticket doesn't mention, or touches its Out of scope → blocking.
 - Run it: the tests and every acceptance check, yourself. Can't run one → blocking, say "unverifiable: <why>".
-- Tests: run the new tests against the base code; any that pass there prove nothing → blocking. Any test weakened, skipped, or deleted → blocking.
+- Tests: a new test must fail on the base code, unless the ticket only adds coverage for behavior that already exists. Then it must fail when that behavior is broken: break it on purpose and show the test catches it. Any test weakened, skipped, or deleted → blocking.
 - Bugs: read the diff for logic errors and missed edge cases. Blocking only with proof. Pre-existing problems → not blocking.
 - Standards: the principles and rules in AGENTS.md. Blocking only when the break has a concrete cost.
 
