@@ -86,7 +86,7 @@ Slice the spec into tracer bullets:
 
 ```
 Spec: #<n>
-Builder: <claude|gemini>   (also as label)
+Builder: claude   (also as label)
 Blocked by: #<n>, … | none
 
 ## Current behavior
