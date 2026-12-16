@@ -162,7 +162,15 @@ handle_promotion() {
   [ "$st" = success ] || verified_on_spec "$sha" "$body" || return
   read -r st stamp <<<"$(latest_status "$sha" codex-review "$BOT")"
   [ "$st" = success ] || set_status "$sha" success "Verified feature; promoting"
-  merge "$n" "$sha" merge
+  merge "$n" "$sha" merge || return
+  sync_integration
+}
+
+sync_integration() {
+  local d
+  d=$(api "repos/$REPO/git/ref/heads/$DEFAULT" --jq .object.sha) || return
+  api -X PATCH "repos/$REPO/git/refs/heads/$INTEGRATION" -f sha="$d" -F force=false --silent &&
+    log "$INTEGRATION fast-forwarded to $DEFAULT ${d:0:7}" || log "$INTEGRATION fast-forward failed"
 }
 
 api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
