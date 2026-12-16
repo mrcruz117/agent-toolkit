@@ -27,6 +27,7 @@ trap 'rmdir "$LOCK"' EXIT
 GH_TOKEN=$(timeout 60 "$FACTORY/gate/token.sh" "$REPO" "$APP_ID" "$DIR/gate-app.pem") || { log "token failed"; exit 1; }
 export GH_TOKEN GH_REPO=$REPO
 BOT="${APP_SLUG:?}[bot]"
+OWNER_LOGIN=${REPO%%/*}
 api() { timeout 60 gh api "$@"; }
 
 set_status() { api "repos/$REPO/statuses/$1" -f state="$2" -f context=codex-review -f description="$3" --silent; }
@@ -144,11 +145,21 @@ handle_feature() {
   run_review "$n" "$sha" "$ticket" $((rounds + 1))
 }
 
+verified_on_spec() {
+  local sha=$1 body=$2 spec
+  spec=$(grep -oiE 'spec[^#]{0,3}#[0-9]+' <<<"$body" | head -1 | grep -oE '[0-9]+$') || return 1
+  [ -n "$spec" ] || return 1
+  api "repos/$REPO/issues/$spec/comments?per_page=100" --paginate \
+    --jq ".[] | select(.user.login == \"$OWNER_LOGIN\") | .body | split(\"\\n\")[0]" |
+    grep -E '^\*\*Verify: PASS\*\*' | grep -qE "(^|[^0-9a-f])${sha:0:7}" || return 1
+  log "#$n verified via spec #$spec comment"
+}
+
 handle_promotion() {
-  local n=$1 sha=$2 head=$3 st stamp
+  local n=$1 sha=$2 head=$3 body=$4 st stamp
   [ "$head" = "$INTEGRATION" ] || return
   read -r st stamp <<<"$(latest_status "$sha" factory-verify)"
-  [ "$st" = success ] || return
+  [ "$st" = success ] || verified_on_spec "$sha" "$body" || return
   read -r st stamp <<<"$(latest_status "$sha" codex-review "$BOT")"
   [ "$st" = success ] || set_status "$sha" success "Verified feature; promoting"
   merge "$n" "$sha" merge
@@ -161,6 +172,6 @@ while IFS=$'\t' read -r n sha base head body; do
   body=$(printf '%s' "$body" | openssl base64 -d -A)
   case $base in
     "$INTEGRATION") handle_feature "$n" "$sha" "$body" ;;
-    "$DEFAULT") handle_promotion "$n" "$sha" "$head" ;;
+    "$DEFAULT") handle_promotion "$n" "$sha" "$head" "$body" ;;
   esac
 done
