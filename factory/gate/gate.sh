@@ -11,6 +11,7 @@ MAX_ROUNDS=${MAX_ROUNDS:-3}
 CODEX=${CODEX:-codex}
 REVIEW_TIMEOUT=${REVIEW_TIMEOUT:-1800}
 STALE_PENDING=${STALE_PENDING:-3600}
+ERROR_RETRY=${ERROR_RETRY:-600}
 PROTECTED='^(\.claude/skills/|\.agents/skills/|AGENTS\.md$|CLAUDE\.md$|\.github/workflows/)'
 LOG=$DIR/gate-$NAME.log
 LOCK=$DIR/gate-$NAME.lock
@@ -78,7 +79,7 @@ run_review() {
   start=$(date +%s)
   set_status "$sha" pending "Codex is reviewing"
   log "#$n review start round $round ${sha:0:7} ticket #$ticket"
-  out=$(review_prompt "$sha" "$ticket" | env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec --cloud --env "$CODEX_ENV" --json - |
+  out=$(review_prompt "$sha" "$ticket" | env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - |
     jq -rs '
       (first(.[] | select(.type == "thread.started") | .thread_id) // "") as $id |
       (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "Codex ended without an answer.") as $a |
@@ -111,7 +112,8 @@ handle_feature() {
   read -r st stamp <<<"$(latest_status "$sha" codex-review)"
   case $st in
     success) merge "$n" "$sha" squash && delete_head "$n"; return ;;
-    failure|error) return ;;
+    failure) return ;;
+    error) [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return; log "#$n retry after error" ;;
     pending) [ "$(age "$stamp")" -gt "$STALE_PENDING" ] || return; log "#$n stale pending" ;;
   esac
   if api "repos/$REPO/pulls/$n/files?per_page=100" --paginate --jq '.[].filename' | grep -qE "$PROTECTED"; then
