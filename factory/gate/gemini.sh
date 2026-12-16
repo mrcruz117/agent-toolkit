@@ -7,7 +7,7 @@ FACTORY=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$HOME/.factory
 . "$DIR/$NAME.env"
 : "${REPO:?}" "${INTEGRATION:?}" "${LINEAR_API_KEY:?}" "${LINEAR_TEAM:?}"
-MODEL=${GEMINI_MODEL:-pro}
+MODEL=${GEMINI_MODEL:-gemini-4-neon-high}
 LABEL=${GEMINI_LABEL:-gemini}
 AGENTAPI=${AGENTAPI:-$HOME/.gemini/antigravity/bin/agentapi}
 BRAIN=$HOME/.gemini/antigravity/brain
