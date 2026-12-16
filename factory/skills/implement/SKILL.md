@@ -9,7 +9,7 @@ You own one ticket from start to merge. The ticket in the tracker is the contrac
 ## Build
 - Explore the code, then decide how. Stay inside the ticket's scope.
 - Tests prove the desired behavior and fail without your change.
-- New behavior is observable: logs and traces at its boundaries.
+- New behavior logs at its boundaries through the repo's existing logging.
 
 ## Prove it
 Before opening the PR, run every acceptance check and use the slice as intended once. Put the commands, their results and any evidence (output, screenshot) in the PR body. This is for the coordinator and the human; the reviewer re-runs the checks itself.
