@@ -141,7 +141,7 @@ follow() {
     dir=$WORK/$id
     n= st= held=
     pr=$(timeout 60 gh pr list -R "$REPO" --head "$branch" --state all --json number,state,labels \
-      --jq '.[0] | select(.) | "\(.number) \(.state) \([.labels[].name] | index("needs-human") != null)"')
+      --jq '.[0] | select(.) | "\(.number) \(.state) \([.labels[].name] | index("parked") != null)"')
     read -r n st held <<<"$pr"
     if [ "${st:-}" = MERGED ]; then
       log "$id merged #$n after $(( $(date +%s) - started ))s conv=$conv $(tokens "$conv")"

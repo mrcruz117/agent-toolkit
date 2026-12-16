@@ -177,9 +177,9 @@ handle_feature() {
   rounds=$(fail_rounds "$n")
   if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
     set_status "$sha" error "Stopped after $rounds failed reviews"
-    api "repos/$REPO/issues/$n/labels" -f "labels[]=needs-human" --silent
-    comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled needs-human. Stop working on this PR and report to the coordinator."
-    log "#$n needs-human after $rounds"; return
+    api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
+    comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label."
+    log "#$n parked after $rounds"; return
   fi
   run_review "$n" "$sha" "$ticket" $((rounds + 1))
 }
@@ -211,7 +211,7 @@ sync_integration() {
 }
 
 api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
-  --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "needs-human") | not) |
+  --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
         [.number, .head.sha, .base.ref, .head.ref, (.body // "" | @base64)] | @tsv' |
 while IFS=$'\t' read -r n sha base head body; do
   body=$(printf '%s' "$body" | openssl base64 -d -A)
