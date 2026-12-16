@@ -26,7 +26,7 @@ Queue empty → `health` tickets, one at a time.
 ## Delegate
 - Pick: ready tickets, blockers closed, lowest number first.
 - One unit first, then fan out.
-- Brief: first line "Load the <skill> skill before anything else", then ticket link, done-when.
+- Brief: first line "/<skill> read the <skill> skill directly before anything else if you cant load it", then ticket link, done-when.
 - Threads reply: one line + link.
 
 ## On wake
