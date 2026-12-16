@@ -172,7 +172,7 @@ ruleset_json() {
     rules: [
       {type: "deletion"},
       {type: "non_fast_forward"},
-      {type: "update", parameters: {update_allows_fetch_and_merge: false}},
+      {type: "update"},
       {type: "pull_request", parameters: {required_approving_review_count: 0, dismiss_stale_reviews_on_push: false,
         require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: false}},
       {type: "required_status_checks", parameters: {strict_required_status_checks_policy: false,
