@@ -133,7 +133,7 @@ run_review() {
 
 $answer" --silent
   log "#$n review end ${sha:0:7} $(( $(date +%s) - start ))s ${verdict:-no verdict}"
-  log "#$n review tokens ${sha:0:7} thread=$id $usage"
+  log "#$n review tokens ${sha:0:7} thread=$id $usage skill=$(git -C "$FACTORY" log -1 --format=%h -- skills/review/SKILL.md)$(git -C "$FACTORY" diff --quiet -- skills/review/SKILL.md || echo +dirty)"
   case $verdict in
     "VERDICT: PASS") set_status "$sha" success PASS && merge "$n" "$sha" squash && delete_head "$n" ;;
     "VERDICT: FAIL") set_status "$sha" failure FAIL ;;
