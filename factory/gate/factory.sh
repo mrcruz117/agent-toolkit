@@ -155,7 +155,7 @@ builder_prompt() {
 - You have no tracker access. The ticket below is the contract.
 - Never change files under .claude/ or .agents/, or the factory block in AGENTS.md or CLAUDE.md.
 - Never merge. Your run ends once your push is done: the review gate reviews the PR and starts a new run with any findings.
-- If only a human can unblock you, push nothing and end with one line: STUCK: <reason>.$extra" \
+- If only a human can unblock you, push nothing. On an existing PR, comment on it with one line: STUCK: <reason>. End your run with that same line.$extra" \
     "The ticket, from the tracker:" "$tbody" \
     "Its spec:" "$sbody"
 }
@@ -182,9 +182,17 @@ dispatch() {
 }
 
 stalled_fix() {
-  local n=$1 sha=$2 stamp=$3 f=$DIR/runs/$NAME-pr$1.wait lim=${BUILDER_TIMEOUT:-3600} t v prev at
-  [ "$(age "$stamp")" -gt "$lim" ] || return 0
+  local n=$1 sha=$2 stamp=$3 f=$DIR/runs/$NAME-pr$1.wait lim=${BUILDER_TIMEOUT:-3600} t v prev at stuck
+  case $PR_HEAD in gemini/*) ;; *) return 0 ;; esac
   t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
+  stuck=$(api "repos/$REPO/issues/$n/comments?since=$stamp&per_page=100" --paginate \
+    --jq '.[] | select(.created_at >= "'"$stamp"'" and (.body | ltrimstr(" ") | startswith("STUCK:"))) | .html_url' | tail -1) || return 0
+  if [ -n "$stuck" ]; then
+    api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
+    comment "$n" "**Codex review** stopped: the $v builder says only a human can unblock it ($stuck). Labelled parked for the coordinator."
+    log "#$n parked: $v builder stuck"; rm -f "$f"; return 0
+  fi
+  [ "$(age "$stamp")" -gt "$lim" ] || return 0
   [ "$(fail_rounds "$n")" -lt "$MAX_ROUNDS" ] || return 0
   read -r prev at 2>/dev/null <"$f" || prev=
   if [ "$prev" != "$sha" ]; then
@@ -232,6 +240,7 @@ pickup() {
     if id=$(builder_prompt "$t" "$v" "Task: build this ticket. Branch $v/$(tr A-Z a-z <<<"$t") from origin/$INTEGRATION, push it, and open one PR into $INTEGRATION." |
       dispatch "$v" "$t" build); then
       b="The gate started a $v build, run $id."
+      echo "$(date +%s) $id" >"$DIR/runs/$NAME-build-$t"
     else
       b="The gate could not start a $v build; see its log. Move this back to the ready state to retry."
     fi
@@ -407,6 +416,20 @@ upkeep_to_linear() {
   done <<<"$new"
 }
 
+build_watch() {
+  local f t at id lim=${BUILDER_TIMEOUT:-3600} br
+  for f in "$DIR/runs/$NAME-build-"*; do
+    [ -f "$f" ] || continue
+    t=${f##*-build-}
+    read -r at id <"$f"
+    [ $(( $(date +%s) - at )) -gt "$lim" ] || continue
+    for br in $(api "repos/$REPO/pulls?state=all&per_page=100" --jq '.[].head.ref' | grep -i "/$(tr A-Z a-z <<<"$t")\$"); do rm -f "$f"; continue 2; done
+    linear 'mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }' \
+      "$(jq -nc --arg i "$t" --arg b "The gate's build run $id opened no PR within $((lim / 60)) minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry." '{i: {issueId: $i, body: $b}}')" >/dev/null &&
+      { log "$t build: no PR after $((lim / 60))m, ticket told"; rm -f "$f"; }
+  done
+}
+
 upkeep_report_check() {
   local started=$DIR/upkeep/$NAME.started checked=$DIR/upkeep/$NAME.checked t iso r team label
   [ "${TRACKER:-}" = linear ] && [ -n "${LINEAR_TEAM:-}" ] && [ -f "$started" ] || return 0
@@ -468,6 +491,7 @@ main() {
   upkeep_to_linear
   upkeep_report_check
   pickup
+  build_watch
 
   api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
     --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
