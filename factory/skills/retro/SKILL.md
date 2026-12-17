@@ -7,7 +7,7 @@ description: Scheduled: report what went wrong; change nothing.
 You run on a schedule. You look back over recent work and report what keeps going wrong. You change nothing: no code, no skills, no principles, no tickets. Only the human edits skills and principles.
 
 ## Read
-Since the last retro: tickets, PRs and their review rounds, `parked` labels, verify FAILs, bugs filed, thread reports, session transcripts (messages, tool calls) of failed or replaced threads. Also your previous retro comments and the `upkeep` issue.
+Since the last retro: tickets, PRs and their review rounds, `parked` labels, verify FAILs, bugs filed, thread reports, session transcripts (messages, tool calls) of failed or replaced threads. Also your previous retro comments, the `upkeep` issue, and the `usage` issue: the Mac posts a daily usage table and dashboard link there.
 
 ## Look for
 Recurring problems: the same one twice or more. Exception: one-offs that cost a day or more, or reached the default branch.
@@ -23,6 +23,6 @@ For each: evidence (links), cost (rounds, hours), and one fix. Prefer a check ov
 
 ## Report
 Comment on the pinned `retro` issue:
-1. Status: tickets merged, review rounds per PR, parked count, verify pass/fail, each vs last retro.
+1. Status: tickets merged, review rounds per PR, parked count, verify pass/fail, each vs last retro. Per builder: runs, wall time, tokens or cost.
 2. Waiting on the human: strategic calls.
 3. Findings, worst first, max 5. Already reported and still happening → one line: still recurring since <link>, cost so far.
