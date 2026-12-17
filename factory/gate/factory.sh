@@ -77,7 +77,7 @@ fail_rounds() {
   since=$(tail -1 <<<"$since")
   ids=$(api "repos/$REPO/pulls/$1/reviews?per_page=100" --paginate \
     --jq '.[] | select(.user.login == "'"$BOT"'" and .submitted_at > "'"$since"'" and (.body | startswith("**Codex review**"))) |
-          select(.body | sub("\\s+$"; "") | endswith("VERDICT: PASS") | not) | .id') || return
+          select(.body | sub("\\s+$"; "") | endswith("VERDICT: PASS") or endswith("Codex ended without an answer.") | not) | .id') || return
   grep -c . <<<"$ids" || true
 }
 
