@@ -312,7 +312,7 @@ handle_feature() {
   if [ "${behind:-0}" -gt 0 ]; then
     if err=$(api -X PUT "repos/$REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" --silent 2>&1); then
       rm -f "$tries"; log "#$n updated from $INTEGRATION (was $behind behind)"
-    elif [ "$(api "repos/$REPO/pulls/$n" --jq .mergeable)" = false ]; then
+    elif [[ $err == *"merge conflict"* ]] || [ "$(api "repos/$REPO/pulls/$n" --jq .mergeable)" = false ]; then
       rm -f "$tries"; conflict "$n" "$sha"
     else
       read -r prev k 2>/dev/null <"$tries" || prev=
