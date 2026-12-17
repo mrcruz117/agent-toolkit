@@ -51,22 +51,6 @@ fi
 PROMPT="First: for each open PR in this repo whose body has 'Ticket: $TICKET' and whose latest Codex review says VERDICT: FAIL, fix the findings and push to that PR. Then run the upkeep skill in .agents/skills/upkeep/SKILL.md for this repo ($REPO). PRs: small, one concern each, base branch ${INTEGRATION:-dev}, and the body must include the line 'Ticket: $TICKET'. Report: one comment for this run on Linear issue $TICKET; if you cannot reach Linear, comment on the pinned GitHub issue titled 'upkeep' in this repo (create and pin it if missing). Work unattended; do not wait for replies."
 LOG=$RUNS/$NAME-$(date +%Y%m%d-%H%M).log
 date +%s > "$RUNS/$NAME.started"
-cd "$RUNS"
-expect -f - "$AGY" "$PROMPT" "$LOG" "$REPO" "$MODEL" <<'EXP'
-set agy [lindex $argv 0]
-set prompt [lindex $argv 1]
-log_user 0
-log_file -noappend [lindex $argv 2]
-set env(TERM) xterm-256color
-spawn -noecho $agy --remote-agent --project [lindex $argv 3] --model [lindex $argv 4] --effort high --dangerously-skip-permissions -i $prompt
-stty rows 50 columns 160 < $spawn_out(slave,name)
-set timeout 90
-expect {
-  "trust this folder" { send "\r"; exp_continue }
-  "Project Not Found" { puts "project not found"; exit 1 }
-  eof { puts "agy exited early"; exit 1 }
-  timeout {}
-}
-exec kill [exp_pid]
-EXP
-echo "started $NAME upkeep ($TICKET): $LOG"
+printf '%s' "$PROMPT" > "${LOG%.log}.prompt"
+CONV=$(GEMINI_MODEL=$MODEL AGY=$AGY "$(dirname "$0")/agy-remote.sh" "$REPO" "${LOG%.log}.prompt" "$LOG")
+echo "started $NAME upkeep ($TICKET): conversation $CONV, log $LOG"

@@ -126,9 +126,93 @@ $answer" --silent
   log "#$n review meta ${sha:0:7} thread=$id skill=$(git -C "$FACTORY" log -1 --format=%h -- skills/review/SKILL.md)$(git -C "$FACTORY" diff --quiet -- skills/review/SKILL.md || echo +dirty)"
   case $verdict in
     "VERDICT: PASS") set_status "$sha" success PASS && land "$n" "$sha" ask ;;
-    "VERDICT: FAIL") set_status "$sha" failure FAIL ;;
+    "VERDICT: FAIL") set_status "$sha" failure FAIL
+      [ "$round" -lt "$MAX_ROUNDS" ] && redispatch "$n" "It failed review round $round. Fix each finding, or dismiss it with proof in a PR comment. The review:
+$answer" ;;
     *) set_status "$sha" error "No verdict on the last line" ;;
   esac
+}
+
+builder_of() {
+  [ "$TRACKER" = linear ] || return 1
+  linear 'query($id: String!) { issue(id: $id) { labels { nodes { name } } } }' "{\"id\":\"$1\"}" |
+    jq -er '[.data.issue.labels.nodes[].name | select(. == "gemini" or . == "codex")][0]'
+}
+
+builder_prompt() {
+  local t=$1 v=$2 task=$3 tbody spec sbody
+  tbody=$(issue_text "$t") || return
+  spec=$(ref_after 'spec:' "$tbody")
+  sbody=none
+  [ -n "$spec" ] && sbody=$(issue_text "$spec")
+  printf '%s\n\n' \
+    "You are the builder for ticket $t in $REPO, working unattended in a cloud checkout of it. Read .agents/skills/implement/SKILL.md in the checkout and follow it; the factory rules below override its PR, Stuck and Report sections." \
+    "$task" \
+    "Factory rules:
+- Use git and gh, already authenticated, for the branch and the PR. The integration branch is $INTEGRATION.
+- The PR body must include the line 'Ticket: $t'.
+- You have no tracker access. The ticket below is the contract.
+- Never change files under .claude/ or .agents/, or the factory block in AGENTS.md or CLAUDE.md.
+- Never merge. Your run ends once your push is done: the review gate reviews the PR and starts a new run with any findings.
+- If only a human can unblock you, push nothing and end with one line: STUCK: <reason>." \
+    "The ticket, from the tracker:" "$tbody" \
+    "Its spec:" "$sbody"
+}
+
+dispatch() {
+  local v=$1 t=$2 what=$3 f id pid i
+  mkdir -p "$DIR/runs"
+  f=$DIR/runs/$NAME-$t-$v-$(date +%Y%m%d-%H%M%S)
+  cat >"$f.prompt"
+  [ -s "$f.prompt" ] || { log "$t $what: no prompt (ticket unreadable)"; return 1; }
+  case $v in
+    codex)
+      env -u GH_TOKEN "$CODEX" exec --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - <"$f.prompt" >"$f.log" 2>"$f.err" &
+      pid=$!
+      for i in $(seq 60); do grep -q '"turn.started"' "$f.log" && break; kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      kill "$pid" 2>/dev/null
+      id=$(jq -r 'select(.type == "thread.started") | .thread_id' "$f.log" 2>/dev/null | head -1) ;;
+    gemini)
+      id=$(env -u GH_TOKEN GEMINI_MODEL="${GEMINI_MODEL:-gemini-4-neon-high}" "$FACTORY/gate/agy-remote.sh" "$REPO" "$f.prompt" "$f.log" 2>"$f.err") ;;
+  esac
+  if [ -z "$id" ]; then log "$t $what: $v dispatch failed, see $f.err"; return 1; fi
+  log "$t $what: $v dispatched run=$id"
+  echo "$id"
+}
+
+redispatch() {
+  local n=$1 task=$2 t v
+  t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
+  builder_prompt "$t" "$v" "Task: PR #$n on branch $PR_HEAD. $task Push to $PR_HEAD; do not open a new PR." |
+    dispatch "$v" "$t" "#$n fix" >/dev/null
+}
+
+pickup() {
+  local t v blocked b started id
+  [ "$TRACKER" = linear ] && [ -n "${LINEAR_TEAM:-}" ] || return 0
+  linear 'query($k: String!) { issues(filter: {team: {key: {eq: $k}}, state: {type: {eq: "unstarted"}}, labels: {name: {in: ["gemini", "codex"]}}}, first: 20) { nodes { identifier description labels { nodes { name } } } } }' \
+    "$(jq -nc --arg k "$LINEAR_TEAM" '{k: $k}')" |
+    jq -r '.data.issues.nodes[] | [.identifier, ([.labels.nodes[].name | select(. == "gemini" or . == "codex")][0]),
+           ((.description // "") | (capture("Blocked by:(?<b>[^\n]*)").b // "") | [scan("[A-Z][A-Z0-9]*-[0-9]+")] | join(" "))] | @tsv' |
+  while IFS=$'\t' read -r t v blocked; do
+    [ -n "$t" ] || continue
+    for b in $blocked; do
+      linear 'query($id: String!) { issue(id: $id) { state { type } } }' "{\"id\":\"$b\"}" |
+        jq -e '.data.issue.state.type | IN("completed", "canceled")' >/dev/null || continue 2
+    done
+    started=$(linear 'query($id: String!) { issue(id: $id) { team { states(filter: {type: {eq: "started"}}) { nodes { id position } } } } }' "{\"id\":\"$t\"}" |
+      jq -r '.data.issue.team.states.nodes | sort_by(.position)[0].id // empty')
+    [ -n "$started" ] && linear 'mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }' \
+      "{\"id\":\"$t\",\"s\":\"$started\"}" | jq -e .data.issueUpdate.success >/dev/null || { log "$t: cannot move to started"; continue; }
+    if id=$(builder_prompt "$t" "$v" "Task: build this ticket. Branch $v/$(tr A-Z a-z <<<"$t") from origin/$INTEGRATION, push it, and open one PR into $INTEGRATION." |
+      dispatch "$v" "$t" build); then
+      b="The gate started a $v build, run $id."
+    else
+      b="The gate could not start a $v build; see its log. Move this back to the ready state to retry."
+    fi
+    linear 'mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }' \
+      "$(jq -nc --arg i "$t" --arg b "$b" '{i: {issueId: $i, body: $b}}')" >/dev/null || log "$t: comment failed"
+  done
 }
 
 factory_block() {
@@ -161,6 +245,7 @@ conflict() {
   set_status "$2" error "Merge conflict"
   comment "$1" "**Codex review** waiting: this branch conflicts with \`$INTEGRATION\`. Merge \`$INTEGRATION\` into it, resolve the conflicts, and push."
   log "#$1 merge conflict with $INTEGRATION"
+  redispatch "$1" "It conflicts with $INTEGRATION. Merge origin/$INTEGRATION into it, resolve the conflicts, and re-run the checks."
 }
 
 delete_head() {
@@ -357,6 +442,7 @@ main() {
 
   upkeep_to_linear
   upkeep_report_check
+  pickup
 
   api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
     --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
@@ -364,6 +450,7 @@ main() {
   while IFS=$'\t' read -r n sha base head body; do
     refresh_token || break
     body=$(printf '%s' "$body" | openssl base64 -d -A)
+    PR_HEAD=$head PR_BODY=$body
     case $base in
       "$INTEGRATION") handle_feature "$n" "$sha" "$body" ;;
       "$DEFAULT") handle_promotion "$n" "$sha" "$head" "$body" ;;
