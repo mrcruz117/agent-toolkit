@@ -195,7 +195,8 @@ handle_feature() {
   case $st in
     success) land "$n" "$sha"; return ;;
     failure) return ;;
-    error) { [ "$desc" = "No linked ticket" ] && ticket_of "$body" >/dev/null; } || [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return; log "#$n retry after error" ;;
+    error) [ "$desc" = "Merge conflict" ] && return
+      { [ "$desc" = "No linked ticket" ] && ticket_of "$body" >/dev/null; } || [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return; log "#$n retry after error" ;;
     pending) [ "$(age "$stamp")" -gt "$STALE_PENDING" ] || return; log "#$n stale pending" ;;
   esac
   files=$(api "repos/$REPO/pulls/$n/files?per_page=100" --paginate --jq '.[].filename') || return
@@ -218,8 +219,13 @@ handle_feature() {
   fi
   behind=$(api "repos/$REPO/compare/$INTEGRATION...$sha" --jq .behind_by)
   if [ "${behind:-0}" -gt 0 ]; then
-    api -X PUT "repos/$REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" --silent &&
+    if api -X PUT "repos/$REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" --silent 2>/dev/null; then
       log "#$n updated from $INTEGRATION (was $behind behind)"
+    elif [ "$(api "repos/$REPO/pulls/$n" --jq .mergeable)" = false ]; then
+      set_status "$sha" error "Merge conflict"
+      comment "$n" "**Codex review** waiting: this branch conflicts with \`$INTEGRATION\`. Merge \`$INTEGRATION\` into it, resolve the conflicts, and push."
+      log "#$n merge conflict with $INTEGRATION"
+    fi
     return
   fi
   rounds=$(fail_rounds "$n")
