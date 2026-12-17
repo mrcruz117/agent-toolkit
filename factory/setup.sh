@@ -270,3 +270,4 @@ echo "setup: clean"
 [ $CHECK_ONLY = 1 ] && exit 0
 echo "coordinator: the claude.ai plugin Cos serves every project. After changing skills/cos/SKILL.md,"
 echo "  replace its skills/cos/SKILL.md (Plugins > Cos > Files > Edit) with $FACTORY/skills/cos/SKILL.md"
+echo "  Cos also carries skills/catchup/SKILL.md, a copy of $(dirname "$FACTORY")/skills/catchup/SKILL.md."
