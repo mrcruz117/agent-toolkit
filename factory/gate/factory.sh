@@ -104,6 +104,15 @@ review_prompt() {
     "Comments on this PR (oldest first):" "$comments"
 }
 
+park_if_spent() {
+  local n=$1 rounds
+  rounds=$(fail_rounds "$n") || return 1
+  [ "$rounds" -ge "$MAX_ROUNDS" ] || return 1
+  api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
+  comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label."
+  log "#$n parked after $rounds"
+}
+
 run_review() {
   local n=$1 sha=$2 ticket=$3 round=$4 start out answer verdict
   start=$(date +%s)
@@ -296,7 +305,8 @@ handle_feature() {
   [ -n "$st" ] || return
   case $st in
     success) land "$n" "$sha"; return ;;
-    failure) stalled_fix "$n" "$sha" "$stamp"; return ;;
+    failure) [ "$desc" = FAIL ] && park_if_spent "$n" && return
+      stalled_fix "$n" "$sha" "$stamp"; return ;;
     error) case $desc in
         "Merge conflict") stalled_fix "$n" "$sha" "$stamp"; return ;;
         "No linked ticket") ticket_of "$body" >/dev/null || return ;;
@@ -340,12 +350,8 @@ handle_feature() {
     return
   fi
   rm -f "$tries"
+  park_if_spent "$n" && return
   rounds=$(fail_rounds "$n") || return
-  if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
-    api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
-    comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label."
-    log "#$n parked after $rounds"; return
-  fi
   run_review "$n" "$sha" "$ticket" $((rounds + 1))
 }
 
