@@ -190,7 +190,7 @@ stalled_fix() {
   if [ "$prev" != "$sha" ]; then
     echo "$sha $(date +%s)" >"$f"
     log "#$n $v fix run did not push in time, re-dispatching"
-    redispatch "$n" "The previous fix run did not push within the time limit. Read the latest Codex review on this PR and fix each finding. Avoid commands that wait on stdin; give long checks a timeout."
+    redispatch "$n" "The previous fix run did not push within the time limit. If the branch conflicts with $INTEGRATION, merge origin/$INTEGRATION and resolve it. Fix each finding in the latest Codex review. Avoid commands that wait on stdin; give long checks a timeout."
   elif [ $(( $(date +%s) - at )) -gt "$lim" ]; then
     api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
     comment "$n" "**Codex review** stopped: the $v fix run did not push within $((lim / 60)) minutes, twice. Labelled parked for the coordinator."
@@ -198,11 +198,18 @@ stalled_fix() {
   fi
 }
 
+fix_in_flight() {
+  local prev at
+  read -r prev at 2>/dev/null <"$DIR/runs/$NAME-pr$1.fix" || return 1
+  [ "$prev" = "$2" ] && [ $(( $(date +%s) - at )) -lt "${BUILDER_TIMEOUT:-3600}" ]
+}
+
 redispatch() {
   local n=$1 task=$2 t v
   t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
+  if fix_in_flight "$n" "$PR_SHA"; then log "#$n $v fix run already started on ${PR_SHA:0:7}; not starting another"; return 0; fi
   builder_prompt "$t" "$v" "Task: PR #$n on branch $PR_HEAD. $task Push to $PR_HEAD; do not open a new PR." |
-    dispatch "$v" "$t" "#$n fix" >/dev/null
+    dispatch "$v" "$t" "#$n fix" >/dev/null && echo "$PR_SHA $(date +%s)" >"$DIR/runs/$NAME-pr$n.fix"
 }
 
 pickup() {
@@ -282,7 +289,7 @@ handle_feature() {
     success) land "$n" "$sha"; return ;;
     failure) stalled_fix "$n" "$sha" "$stamp"; return ;;
     error) case $desc in
-        "Merge conflict") return ;;
+        "Merge conflict") stalled_fix "$n" "$sha" "$stamp"; return ;;
         "No linked ticket") ticket_of "$body" >/dev/null || return ;;
         *) [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return ;;
       esac
@@ -468,7 +475,7 @@ main() {
   while IFS=$'\t' read -r n sha base head body; do
     refresh_token || break
     body=$(printf '%s' "$body" | openssl base64 -d -A)
-    PR_HEAD=$head PR_BODY=$body
+    PR_HEAD=$head PR_BODY=$body PR_SHA=$sha
     case $base in
       "$INTEGRATION") handle_feature "$n" "$sha" "$body" ;;
       "$DEFAULT") handle_promotion "$n" "$sha" "$head" "$body" ;;
