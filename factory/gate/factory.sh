@@ -177,7 +177,7 @@ dispatch() {
       id=$(env -u GH_TOKEN GEMINI_MODEL="${GEMINI_MODEL:-gemini-4-neon-high}" "$FACTORY/gate/agy-remote.sh" "$REPO" "$f.prompt" "$f.log" 2>"$f.err") ;;
   esac
   if [ -z "$id" ]; then log "$t $what: $v dispatch failed, see $f.err"; return 1; fi
-  log "$t $what: $v dispatched run=$id"
+  log "$t $what: $v dispatched run=$id log=${f##*/}"
   echo "$id"
 }
 
