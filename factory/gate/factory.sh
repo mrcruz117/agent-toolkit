@@ -124,7 +124,7 @@ run_review() {
       (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "") as $a |
       "\($id)\n\($a)"')
   local id=${out%%$'\n'*}
-  answer=${out#*$'\n'}
+  answer=${out:${#id}+1}
   [ -z "$answer" ] && [ -n "$id" ] && answer=$(printf '%s\n' "The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands." |
     env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec resume --skip-git-repo-check --cloud --json "$id" - |
     jq -rs 'last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // ""')
