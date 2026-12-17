@@ -9,7 +9,7 @@ set agy [lindex $argv 0]
 set prompt [lindex $argv 1]
 log_user 0
 set env(TERM) xterm-256color
-spawn -noecho $agy --remote-agent --project [lindex $argv 3] --model [lindex $argv 4] --effort high --dangerously-skip-permissions --log-file [lindex $argv 2] -i $prompt
+spawn -noecho $agy --remote-agent --project [lindex $argv 3] --model [lindex $argv 4] --dangerously-skip-permissions --log-file [lindex $argv 2] -i $prompt
 stty rows 50 columns 160 < $spawn_out(slave,name)
 set timeout 90
 expect {

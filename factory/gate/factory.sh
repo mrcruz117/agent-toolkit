@@ -140,8 +140,9 @@ builder_of() {
 }
 
 builder_prompt() {
-  local t=$1 v=$2 task=$3 tbody spec sbody
+  local t=$1 v=$2 task=$3 tbody spec sbody extra=
   tbody=$(issue_text "$t") || return
+  [ "$v" = gemini ] && extra=$'\n- Write files only with shell commands (printf, cat, sed, git apply), never with the file edit tool: once this run is detached, its approval prompt has no one to answer it.'
   spec=$(ref_after 'spec:' "$tbody")
   sbody=none
   [ -n "$spec" ] && sbody=$(issue_text "$spec")
@@ -154,7 +155,7 @@ builder_prompt() {
 - You have no tracker access. The ticket below is the contract.
 - Never change files under .claude/ or .agents/, or the factory block in AGENTS.md or CLAUDE.md.
 - Never merge. Your run ends once your push is done: the review gate reviews the PR and starts a new run with any findings.
-- If only a human can unblock you, push nothing and end with one line: STUCK: <reason>." \
+- If only a human can unblock you, push nothing and end with one line: STUCK: <reason>.$extra" \
     "The ticket, from the tracker:" "$tbody" \
     "Its spec:" "$sbody"
 }
