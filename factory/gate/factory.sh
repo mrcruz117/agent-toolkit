@@ -121,11 +121,15 @@ run_review() {
   out=$(review_prompt "$sha" "$ticket" "$n" | env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - |
     jq -rs '
       (first(.[] | select(.type == "thread.started") | .thread_id) // "") as $id |
-      (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "Codex ended without an answer.") as $a |
+      (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "") as $a |
       "\($id)\n\($a)"')
-  refresh_token || return
   local id=${out%%$'\n'*}
   answer=${out#*$'\n'}
+  [ -z "$answer" ] && [ -n "$id" ] && answer=$(printf '%s\n' "The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands." |
+    env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec resume --skip-git-repo-check --cloud --json "$id" - |
+    jq -rs 'last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // ""')
+  answer=${answer:-Codex ended without an answer.}
+  refresh_token || return
   verdict=$(printf '%s\n' "$answer" | sed '/^[[:space:]]*$/d' | tail -1)
   api "repos/$REPO/pulls/$n/reviews" -f event=COMMENT \
     -f body="**Codex review** (round $round, [session](https://chatgpt.com/local/$id), commit \`${sha:0:7}\`)
