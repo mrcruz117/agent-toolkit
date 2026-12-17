@@ -169,7 +169,7 @@ linear_team_id() {
 step_pinned() {
   [ "$TRACKER" = linear ] && { step_pinned_linear; return; }
   local t n pinned
-  for t in upkeep retro; do
+  for t in upkeep retro usage; do
     n=$(timeout 60 gh issue list -R "$REPO" --state open --limit 200 --json number,title \
       --jq "[.[] | select(.title == \"$t\")][0].number // empty")
     if [ -z "$n" ]; then
@@ -186,7 +186,7 @@ step_pinned() {
 
 step_pinned_linear() {
   local t id
-  for t in upkeep retro; do
+  for t in upkeep retro usage; do
     id=$(linear 'query($k: String!, $t: String!) { issues(filter: {team: {key: {eq: $k}}, title: {eq: $t}, state: {type: {nin: ["completed", "canceled"]}}}) { nodes { identifier } } }' \
       "{\"k\": \"$LINEAR_TEAM\", \"t\": \"$t\"}" | jq -r '.issues.nodes[0].identifier // empty') || { fail "linear issue $t"; continue; }
     [ -n "$id" ] && { ok "issue '$t' $id"; continue; }
