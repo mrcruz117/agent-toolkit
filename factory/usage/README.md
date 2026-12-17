@@ -20,6 +20,9 @@ claude.ai now blocks the automated profile with a bot check, so Claude rows come
 the desktop scheduled task "Factory: Claude usage via Chrome" (08:00) runs `daily.sh claude-plan` in a
 claude.ai tab, which saves `factory-usage-claude-<date>.json` to Downloads, then moves it into
 ~/.factory/usage/claude-<date>.json (launchd jobs cannot read Downloads). `daily.sh` uses it for the Claude rows. No file: the post has Codex and Gemini only.
+The same file carries the account's weekly limit under `_limits.claude` (`weekly_pct`, `resets_at`), from
+`page/claude-limit.js`: claude.ai `GET /api/organizations/<org>/usage` `seven_day`, the call behind Settings → Usage
+(org from the `lastActiveOrg` cookie, else `/api/organizations`). Unverified in a browser; null when missing.
 
 Without that profile, an agent with Claude in Chrome can do the same: `--plan` prints each vendor's
 origin and expression for `javascript_tool`; save the three results as `{antigravity, codex, claude}` and
@@ -66,13 +69,21 @@ Channels: game-exp `chan_01MfTavFD6FUL8w1HQjE1TeE`, test-proj `chan_0132kGPuKjWg
 ## Daily: `daily.sh`
 
 `daily.sh install` adds launchd job `com.factory.usage` (08:30). Each run, for every `~/.factory/<name>.env`
-with `USAGE_CHANNEL` (also `USAGE_PREFIXES`, `USAGE_DASHBOARD`), it runs `collect.mjs --show --json` over the
+with `USAGE_CHANNEL` (also `USAGE_PREFIXES`), it runs `collect.mjs --show --json` over the
 last 48h (Codex numbers lag about a day, so each run re-collects the day before), keeps the rows in
 `~/.factory/usage/<name>-<date>.json`, and comments on that repo's Linear issue `usage` (setup.sh creates it):
-a per-vendor summary for the last 24h, the dashboard link, and the rows as a ```json block. Windows overlap:
+the usage card as an image, then the rows as a ```json block folded under `+++ Raw data` … `+++`. Windows overlap:
 readers keep the newest copy of each run `id`. The usage dashboard reads these comments through the Linear
 connector; retro reads them too. A Chrome window shows for about a minute while it runs.
 `daily.sh <name>` runs one repo now. Logs: `~/.factory/usage/daily.{out,err}`.
+
+The card (`card.mjs <out.png> <repo-name>...`, dark, 372px wide at 2x, headless Chrome) is the same on every repo:
+a headline ("You're fine this week", or "<Vendor> runs out <Day>" when the linear pace over the vendor's own window
+passes 100% before its reset); per vendor, a bar of the weekly limit used (solid), projected at reset (faint) and how
+far into the window today is (tick); and "Where it went", each repo's share of each vendor's run seconds over the
+last 2 days, from every repo's `<name>-<date>.json`. Weekly limits: Codex `codex app-server` `account/rateLimits/read`
+`primary`; Gemini `agy usage --json` bucket `gemini-weekly`; Claude the Chrome file above. A limit it cannot read
+shows `?`, and the footer names what is missing or untimed. It keeps `~/.factory/usage/card-<date>.{html,png}`.
 
 Review rounds: `review rN` counts failed rounds since the PR was last parked, so a PR the coordinator
 unparks starts again at r1.
