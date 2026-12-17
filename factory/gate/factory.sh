@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-[ $# -eq 1 ] || { echo "usage: factory.sh <repo-name>" >&2; exit 2; }
-NAME=$1
-FACTORY=$(cd "$(dirname "$0")/.." && pwd)
-DIR=$HOME/.factory
-. "$DIR/$NAME.env"
-: "${REPO:?}" "${INTEGRATION:?}" "${DEFAULT:?}" "${APP_ID:?}" "${CODEX_ENV:?}"
-MAX_ROUNDS=${MAX_ROUNDS:-3}
-CODEX=${CODEX:-codex}
-REVIEW_TIMEOUT=${REVIEW_TIMEOUT:-1800}
-STALE_PENDING=${STALE_PENDING:-3600}
-ERROR_RETRY=${ERROR_RETRY:-600}
-PROTECTED='^(\.claude/skills/|\.agents/skills/)'
-WORKFLOWS='^\.github/workflows/'
-LOG=$DIR/factory-$NAME.log
-LOCK=$DIR/factory-$NAME.lock
-
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$LOG"; }
-
-if ! mkdir "$LOCK" 2>/dev/null; then
-  [ -n "$(find "$LOCK" -maxdepth 0 -mmin +90 2>/dev/null)" ] || exit 0
-  log "stale lock removed"; rmdir "$LOCK"; mkdir "$LOCK"
-fi
-trap 'rmdir "$LOCK"' EXIT
 
 api() { timeout 60 gh api "$@"; }
 
@@ -39,11 +17,6 @@ linear_issue_text() {
     jq -er '.data.issue | select(.) | "\(.identifier) \(.title)\n\n\(.description // "")"'
 }
 
-GH_TOKEN=$(timeout 60 "$FACTORY/gate/token.sh" "$REPO" "$APP_ID" "$DIR/gate-app.pem") || { log "token failed"; exit 1; }
-export GH_TOKEN GH_REPO=$REPO
-BOT="${APP_SLUG:?}[bot]"
-OWNER_LOGIN=${REPO%%/*}
-
 set_status() { api "repos/$REPO/statuses/$1" -f state="$2" -f context=codex-review -f description="$3" --silent; }
 comment() { api "repos/$REPO/issues/$1/comments" -f body="$2" --silent; }
 
@@ -51,6 +24,12 @@ latest_status() {
   local who=${3:-}
   api "repos/$REPO/commits/$1/statuses?per_page=100" \
     --jq "[.[] | select(.context == \"$2\" and (\"$who\" == \"\" or .creator.login == \"$who\"))][0] | if . then \"\(.state) \(.updated_at) \(.description // \"\")\" else \"none -\" end"
+}
+
+refresh_token() {
+  [ $(( $(date +%s) - TOKEN_AT )) -gt 3000 ] || return 0
+  GH_TOKEN=$(timeout 60 "$FACTORY/gate/token.sh" "$REPO" "$APP_ID" "$DIR/gate-app.pem") || { log "token refresh failed"; return 1; }
+  TOKEN_AT=$(date +%s); export GH_TOKEN
 }
 
 age() { echo $(( $(date +%s) - $(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$1" +%s) )); }
@@ -63,11 +42,6 @@ merge() {
   log "#$n merge failed ${sha:0:7}"; return 1
 }
 
-case ${TRACKER:-github} in
-  github) REF_RE='#[0-9]+' ;;
-  linear) REF_RE='[A-Z][A-Z0-9]*-[0-9]+'; : "${LINEAR_API_KEY:?}" ;;
-  *) log "unknown tracker $TRACKER"; exit 1 ;;
-esac
 
 ref_after() {
   grep -oiE "$1[[:space:]]*$REF_RE" <<<"$2" | head -1 | grep -oiE "$REF_RE\$" | tr a-z A-Z
@@ -97,11 +71,14 @@ ticket_of() {
 }
 
 fail_rounds() {
-  local since
-  since=$(api "repos/$REPO/issues/$1/comments?per_page=100" \
-    --jq '[.[] | select(.body | startswith("**Codex review** stopped after")) | .created_at] | last // ""')
-  api "repos/$REPO/pulls/$1/reviews?per_page=100" \
-    --jq "[.[] | select(.submitted_at > \"$since\") | select((.body | startswith(\"**Codex review**\")) and (.body | rtrimstr(\"\\n\") | endswith(\"VERDICT: FAIL\")))] | length"
+  local since ids
+  since=$(api "repos/$REPO/issues/$1/comments?per_page=100" --paginate \
+    --jq '.[] | select(.body | startswith("**Codex review** stopped after")) | .created_at') || return
+  since=$(tail -1 <<<"$since")
+  ids=$(api "repos/$REPO/pulls/$1/reviews?per_page=100" --paginate \
+    --jq '.[] | select(.user.login == "'"$BOT"'" and .submitted_at > "'"$since"'" and (.body | startswith("**Codex review**"))) |
+          select(.body | sub("\\s+$"; "") | endswith("VERDICT: PASS") | not) | .id') || return
+  grep -c . <<<"$ids" || true
 }
 
 review_prompt() {
@@ -136,11 +113,9 @@ run_review() {
     jq -rs '
       (first(.[] | select(.type == "thread.started") | .thread_id) // "") as $id |
       (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "Codex ended without an answer.") as $a |
-      ([.[] | select(.type == "turn.completed") | .usage] | "in=\(map(.input_tokens // 0) | add // 0) cached=\(map(.cached_input_tokens // 0) | add // 0) out=\(map(.output_tokens // 0) | add // 0) reasoning=\(map(.reasoning_output_tokens // 0) | add // 0)") as $u |
-      "\($id)\n\($u)\n\($a)"')
-  local id=${out%%$'\n'*} usage
-  out=${out#*$'\n'}
-  usage=${out%%$'\n'*}
+      "\($id)\n\($a)"')
+  refresh_token || return
+  local id=${out%%$'\n'*}
   answer=${out#*$'\n'}
   verdict=$(printf '%s\n' "$answer" | sed '/^[[:space:]]*$/d' | tail -1)
   api "repos/$REPO/pulls/$n/reviews" -f event=COMMENT \
@@ -148,7 +123,7 @@ run_review() {
 
 $answer" --silent
   log "#$n review end ${sha:0:7} $(( $(date +%s) - start ))s ${verdict:-no verdict}"
-  log "#$n review tokens ${sha:0:7} thread=$id $usage skill=$(git -C "$FACTORY" log -1 --format=%h -- skills/review/SKILL.md)$(git -C "$FACTORY" diff --quiet -- skills/review/SKILL.md || echo +dirty)"
+  log "#$n review meta ${sha:0:7} thread=$id skill=$(git -C "$FACTORY" log -1 --format=%h -- skills/review/SKILL.md)$(git -C "$FACTORY" diff --quiet -- skills/review/SKILL.md || echo +dirty)"
   case $verdict in
     "VERDICT: PASS") set_status "$sha" success PASS && land "$n" "$sha" ask ;;
     "VERDICT: FAIL") set_status "$sha" failure FAIL ;;
@@ -163,7 +138,7 @@ factory_block() {
 
 owner_approved() {
   api "repos/$REPO/pulls/$1/reviews?per_page=100" --paginate \
-    --jq "[.[] | select(.user.login == \"$OWNER_LOGIN\" and .commit_id == \"$2\" and .state != \"COMMENTED\")] | last | .state // \"\"" |
+    --jq ".[] | select(.user.login == \"$OWNER_LOGIN\" and .commit_id == \"$2\" and .state != \"COMMENTED\") | .state" |
     tail -1 | grep -qx APPROVED
 }
 
@@ -178,7 +153,14 @@ land() {
     comment "$n" "**Codex review** passed. Workflow changes need the owner's approval: @$OWNER_LOGIN, approve this PR to merge it."
     log "#$n awaiting owner approval"; return
   fi
-  merge "$n" "$sha" squash && delete_head "$n"
+  merge "$n" "$sha" squash && { delete_head "$n"; return; }
+  [ "$(api "repos/$REPO/pulls/$n" --jq .mergeable)" = false ] && conflict "$n" "$sha"
+}
+
+conflict() {
+  set_status "$2" error "Merge conflict"
+  comment "$1" "**Codex review** waiting: this branch conflicts with \`$INTEGRATION\`. Merge \`$INTEGRATION\` into it, resolve the conflicts, and push."
+  log "#$1 merge conflict with $INTEGRATION"
 }
 
 delete_head() {
@@ -190,13 +172,18 @@ delete_head() {
 }
 
 handle_feature() {
-  local n=$1 sha=$2 body=$3 st stamp desc ticket rounds behind files base f
+  local n=$1 sha=$2 body=$3 st stamp desc ticket rounds behind files base f err prev k tries=$DIR/factory-$NAME.update-$1
   read -r st stamp desc <<<"$(latest_status "$sha" codex-review "$BOT")"
+  [ -n "$st" ] || return
   case $st in
     success) land "$n" "$sha"; return ;;
     failure) return ;;
-    error) [ "$desc" = "Merge conflict" ] && return
-      { [ "$desc" = "No linked ticket" ] && ticket_of "$body" >/dev/null; } || [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return; log "#$n retry after error" ;;
+    error) case $desc in
+        "Merge conflict") return ;;
+        "No linked ticket") ticket_of "$body" >/dev/null || return ;;
+        *) [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return ;;
+      esac
+      log "#$n retry after error" ;;
     pending) [ "$(age "$stamp")" -gt "$STALE_PENDING" ] || return; log "#$n stale pending" ;;
   esac
   files=$(api "repos/$REPO/pulls/$n/files?per_page=100" --paginate --jq '.[].filename') || return
@@ -213,22 +200,28 @@ handle_feature() {
     log "#$n factory block changed"; return
   done
   if ! ticket=$(ticket_of "$body"); then
+    [ "$desc" = "No linked ticket" ] && return
     set_status "$sha" error "No linked ticket"
     comment "$n" "**Codex review** skipped: no linked ticket. Add \`Ticket: <issue>\` to the PR body."
     log "#$n no ticket"; return
   fi
   behind=$(api "repos/$REPO/compare/$INTEGRATION...$sha" --jq .behind_by)
   if [ "${behind:-0}" -gt 0 ]; then
-    if api -X PUT "repos/$REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" --silent 2>/dev/null; then
-      log "#$n updated from $INTEGRATION (was $behind behind)"
+    if err=$(api -X PUT "repos/$REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" --silent 2>&1); then
+      rm -f "$tries"; log "#$n updated from $INTEGRATION (was $behind behind)"
     elif [ "$(api "repos/$REPO/pulls/$n" --jq .mergeable)" = false ]; then
-      set_status "$sha" error "Merge conflict"
-      comment "$n" "**Codex review** waiting: this branch conflicts with \`$INTEGRATION\`. Merge \`$INTEGRATION\` into it, resolve the conflicts, and push."
-      log "#$n merge conflict with $INTEGRATION"
+      rm -f "$tries"; conflict "$n" "$sha"
+    else
+      read -r prev k 2>/dev/null <"$tries" || prev=
+      [ "$prev" = "$sha" ] && k=$((k + 1)) || k=1
+      echo "$sha $k" >"$tries"
+      log "#$n update from $INTEGRATION failed ($k): ${err//$'\n'/ }"
+      [ "$k" -ge 3 ] && set_status "$sha" error "Cannot update from $INTEGRATION; see the gate log"
     fi
     return
   fi
-  rounds=$(fail_rounds "$n")
+  rm -f "$tries"
+  rounds=$(fail_rounds "$n") || return
   if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
     api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
     comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label."
@@ -264,7 +257,7 @@ sync_integration() {
 }
 
 upkeep_to_linear() {
-  local seen=$DIR/upkeep-$NAME.last open up health new last team label lup n title url body id li
+  local seen=$DIR/upkeep-$NAME.last open up health new last team label lup n title url body id li moved
   [ "${TRACKER:-}" = linear ] && [ -n "${LINEAR_TEAM:-}" ] || return 0
   open=$(api "repos/$REPO/issues?state=open&per_page=100" --paginate \
     --jq '.[] | select(.pull_request == null) | select(.title == "upkeep" or any(.labels[]; .name == "health")) |
@@ -281,12 +274,17 @@ upkeep_to_linear() {
   [ -n "$team" ] || { log "upkeep: no Linear team $LINEAR_TEAM"; return; }
   while IFS=$'\t' read -r n title url body; do
     [ -n "$n" ] || continue
+    moved=$(api "repos/$REPO/issues/$n/comments?per_page=100" --paginate --jq '.[] | select(.body | startswith("Moved to Linear")) | .id') || continue
+    if [ -n "$moved" ]; then
+      api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed --silent || log "upkeep: #$n close failed"
+      continue
+    fi
     li=$(linear 'mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { identifier url } } }' \
       "$(jq -nc --arg t "$team" --arg l "$label" --arg ti "$title" --arg d "$(printf '%s' "$body" | openssl base64 -d -A)" --arg u "$url" \
         '{i: {teamId: $t, title: $ti, description: "\($d)\n\nFrom GitHub: \($u)", labelIds: ([$l] - ["-"])}}')" |
       jq -er '.data.issueCreate.issue | "\(.identifier) \(.url)"') || { log "upkeep: #$n Linear create failed"; continue; }
-    comment "$n" "Moved to Linear: [${li%% *}](${li#* })"
-    api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed --silent
+    comment "$n" "Moved to Linear: [${li%% *}](${li#* })" || log "upkeep: #$n link comment failed"
+    api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed --silent || { log "upkeep: #$n moved to ${li%% *} but close failed"; continue; }
     log "upkeep: #$n moved to ${li%% *}"
   done <<<"$health"
   [ "$lup" != - ] || { [ -z "$new" ] || log "upkeep: no Linear issue titled upkeep"; return; }
@@ -319,16 +317,58 @@ upkeep_report_check() {
   echo "$t" > "$checked"
 }
 
-upkeep_to_linear
-upkeep_report_check
+main() {
+  [ $# -eq 1 ] || { echo "usage: factory.sh <repo-name>" >&2; exit 2; }
+  NAME=$1
+  FACTORY=$(cd "$(dirname "$0")/.." && pwd)
+  DIR=$HOME/.factory
+  . "$DIR/$NAME.env"
+  : "${REPO:?}" "${INTEGRATION:?}" "${DEFAULT:?}" "${APP_ID:?}" "${CODEX_ENV:?}"
+  MAX_ROUNDS=${MAX_ROUNDS:-3}
+  CODEX=${CODEX:-codex}
+  REVIEW_TIMEOUT=${REVIEW_TIMEOUT:-1800}
+  STALE_PENDING=${STALE_PENDING:-3600}
+  ERROR_RETRY=${ERROR_RETRY:-600}
+  PROTECTED='^(\.claude/skills/|\.agents/skills/)'
+  WORKFLOWS='^\.github/workflows/'
+  LOG=$DIR/factory-$NAME.log
+  LOCK=$DIR/factory-$NAME.lock
 
-api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
-  --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
-        [.number, .head.sha, .base.ref, .head.ref, (.body // "" | @base64)] | @tsv' |
-while IFS=$'\t' read -r n sha base head body; do
-  body=$(printf '%s' "$body" | openssl base64 -d -A)
-  case $base in
-    "$INTEGRATION") handle_feature "$n" "$sha" "$body" ;;
-    "$DEFAULT") handle_promotion "$n" "$sha" "$head" "$body" ;;
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    pid=$(cat "$LOCK/pid" 2>/dev/null)
+    { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || [ -n "$(find "$LOCK" -maxdepth 0 -mmin +90 2>/dev/null)" ] || exit 0
+    log "stale lock removed (pid ${pid:-unknown})"; rm -f "$LOCK/pid"; rmdir "$LOCK"; mkdir "$LOCK" || exit 0
+  fi
+  echo $$ >"$LOCK/pid"
+  trap 'rm -f "$LOCK/pid"; rmdir "$LOCK"' EXIT
+
+  TOKEN_AT=0
+  refresh_token || exit 1
+  export GH_REPO=$REPO
+  BOT="${APP_SLUG:?}[bot]"
+  OWNER_LOGIN=${REPO%%/*}
+
+  TRACKER=${TRACKER:-github}
+  case $TRACKER in
+    github) REF_RE='#[0-9]+' ;;
+    linear) REF_RE='[A-Z][A-Z0-9]*-[0-9]+'; : "${LINEAR_API_KEY:?}" ;;
+    *) log "unknown tracker $TRACKER"; exit 1 ;;
   esac
-done
+
+  upkeep_to_linear
+  upkeep_report_check
+
+  api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
+    --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
+          [.number, .head.sha, .base.ref, .head.ref, (.body // "" | @base64)] | @tsv' |
+  while IFS=$'\t' read -r n sha base head body; do
+    refresh_token || break
+    body=$(printf '%s' "$body" | openssl base64 -d -A)
+    case $base in
+      "$INTEGRATION") handle_feature "$n" "$sha" "$body" ;;
+      "$DEFAULT") handle_promotion "$n" "$sha" "$head" "$body" ;;
+    esac
+  done
+}
+
+main "$@"; exit

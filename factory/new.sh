@@ -49,7 +49,7 @@ linear() {
 KEY=${KEY:-$(getv LINEAR_TEAM "$ENV_FILE")}
 KEY=$(printf '%s' "${KEY:-$(printf '%s' "$NAME" | tr -cd 'A-Za-z' | cut -c1-3)}" | tr a-z A-Z)
 case $KEY in ""|*[!A-Z0-9]*) echo "cannot derive a Linear team key from $NAME; pass one" >&2; exit 2 ;; esac
-LINEAR_API_KEY=$(grep -h '^LINEAR_API_KEY=' "$DIR"/*.env 2>/dev/null | head -1 | cut -d= -f2- || true)
+LINEAR_API_KEY=$(grep -h '^LINEAR_API_KEY=' "$DIR"/*.env 2>/dev/null | head -1 | cut -d= -f2- | sed -E "s/^\"(.*)\"$/\1/; s/^'(.*)'$/\1/" || true)
 [ -n "$LINEAR_API_KEY" ] || { echo "FAIL no LINEAR_API_KEY in $DIR/*.env"; exit 1; }
 
 step_repo() {
