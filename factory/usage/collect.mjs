@@ -12,7 +12,7 @@ const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/M
 const ORIGINS = { antigravity: "https://antigravity.google.com/remote", codex: "https://chatgpt.com/codex", claude: "https://claude.ai/code" };
 
 const USAGE = `usage: collect.mjs <name> [--since ISO] [--until ISO] [--channel chan_...] [--prefixes 'TES|TRI'] [--json] [--show]
-         [--plan | --results file.json]
+         [--plan | --results file.json] [--claude file.json]
        collect.mjs --login`;
 
 const argv = process.argv.slice(2), opt = {}, pos = [];
@@ -131,6 +131,7 @@ async function main() {
   if (opt.channel) args.claude = { channel: opt.channel, since: since.toISOString(), until: until.toISOString(), prefixes: opt.prefixes };
   if (opt.plan) { console.log(JSON.stringify(Object.fromEntries(Object.entries(args).map(([v, a]) => [v, { origin: ORIGINS[v], expression: `(${page(v)})(${JSON.stringify(a)})` }])), null, 1)); return; }
   const got = {};
+  if (opt.claude) { got.claude = JSON.parse(readFileSync(opt.claude, "utf8")); delete args.claude; }
   if (opt.results) Object.assign(got, JSON.parse(readFileSync(opt.results, "utf8")));
   else {
     const b = await browser();

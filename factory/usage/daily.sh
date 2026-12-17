@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage() { echo "usage: daily.sh [install | --post <repo-name> <rows.json> | <repo-name>...]   (no names: every ~/.factory/*.env with USAGE_CHANNEL)" >&2; exit 2; }
+usage() { echo "usage: daily.sh [install | claude-plan [<repo-name>...] | --post <repo-name> <rows.json> | <repo-name>...]   (no names: every ~/.factory/*.env with USAGE_CHANNEL)" >&2; exit 2; }
 DIR=$HOME/.factory
 OUT=$DIR/usage
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +28,22 @@ PLIST
   echo "installed $LABEL (daily 08:30)"
   exit 0
 fi
+if [ "${1:-}" = claude-plan ]; then
+  shift; names=("$@")
+  if [ ${#names[@]} -eq 0 ]; then
+    for f in "$DIR"/*.env; do grep -q '^USAGE_CHANNEL=' "$f" && names+=("$(basename "$f" .env)"); done
+  fi
+  file=factory-usage-claude-$(date +%Y%m%d).json
+  printf '(() => { window.__usageDone = null; (async () => { const r = {};\n'
+  for n in "${names[@]}"; do
+    ( . "$DIR/$n.env"
+      node "$HERE/collect.mjs" "$n" --since "$(date -u -v-48H +%Y-%m-%dT%H:%M:%SZ)" --channel "${USAGE_CHANNEL:?}" \
+        --prefixes "${USAGE_PREFIXES:-$LINEAR_TEAM}" --plan | jq -r --arg n "$n" '"r[\($n | tojson)] = await \(.claude.expression);"' )
+  done
+  printf '%s\n' "const a = document.createElement(\"a\"); a.href = URL.createObjectURL(new Blob([JSON.stringify(r)], { type: \"application/json\" })); a.download = \"$file\"; a.click();" \
+    'return Object.entries(r).map(([k, v]) => k + " " + Object.keys(v).length).join(", "); })().then(m => { window.__usageDone = "saved: " + m }, e => { window.__usageDone = "error: " + e }); return "started" })()'
+  exit 0
+fi
 if [ "${1:-}" = --post ]; then
   [ $# -eq 3 ] || usage
   POST_ONLY=1
@@ -41,6 +57,8 @@ if [ ${#names[@]} -eq 0 ]; then
 fi
 [ ${#names[@]} -gt 0 ] || [ -n "${POST_ONLY:-}" ] || { echo "no repo env has USAGE_CHANNEL" >&2; exit 1; }
 
+dl=$(ls -t "$HOME"/Downloads/factory-usage-claude-$(date +%Y%m%d)*.json 2>/dev/null | head -1 || true)
+[ -n "$dl" ] && mv "$dl" "$OUT/claude-$(date +%Y%m%d).json" && rm -f "$HOME"/Downloads/factory-usage-claude-*.json
 UNTIL=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 SINCE=$(date -u -v-48H +%Y-%m-%dT%H:%M:%SZ)
 FAILED=0
@@ -58,8 +76,10 @@ post() (
   json=${2:-}
   if [ -z "$json" ]; then
   json=$OUT/$NAME-$(date +%Y%m%d).json
+  cl=$OUT/$NAME-claude-$(date +%Y%m%d).json claude=()
+  [ -s "$OUT/claude-$(date +%Y%m%d).json" ] && jq -e --arg n "$NAME" '.[$n] // empty' "$OUT/claude-$(date +%Y%m%d).json" > "$cl" && claude=(--claude "$cl")
   timeout 900 node "$HERE/collect.mjs" "$NAME" --since "$SINCE" --until "$UNTIL" --channel "$USAGE_CHANNEL" \
-    --prefixes "${USAGE_PREFIXES:-$LINEAR_TEAM}" --json --show > "$json.tmp"
+    --prefixes "${USAGE_PREFIXES:-$LINEAR_TEAM}" ${claude[@]+"${claude[@]}"} --json --show > "$json.tmp"
   mv "$json.tmp" "$json"
   fi
   issue=$(linear 'query($k: String!) { issues(filter: {team: {key: {eq: $k}}, title: {eq: "usage"}, state: {type: {nin: ["completed", "canceled"]}}}) { nodes { id } } }' \
