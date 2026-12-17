@@ -118,7 +118,7 @@ run_review() {
   start=$(date +%s)
   set_status "$sha" pending "Codex is reviewing"
   log "#$n review start round $round ${sha:0:7} ticket $ticket"
-  out=$(review_prompt "$sha" "$ticket" "$n" | env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec -m "${CODEX_MODEL:-gpt-6.3-astra}" --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - |
+  out=$(review_prompt "$sha" "$ticket" "$n" | env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - |
     jq -rs '
       (first(.[] | select(.type == "thread.started") | .thread_id) // "") as $id |
       (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "Codex ended without an answer.") as $a |
@@ -177,7 +177,7 @@ dispatch() {
   [ -s "$f.prompt" ] || { log "$t $what: no prompt (ticket unreadable)"; return 1; }
   case $v in
     codex)
-      env -u GH_TOKEN "$CODEX" exec -m "${CODEX_MODEL:-gpt-6.3-astra}" --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - <"$f.prompt" >"$f.log" 2>"$f.err" &
+      env -u GH_TOKEN "$CODEX" exec --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - <"$f.prompt" >"$f.log" 2>"$f.err" &
       pid=$!
       for i in $(seq 60); do grep -q '"turn.started"' "$f.log" && break; kill -0 "$pid" 2>/dev/null || break; sleep 1; done
       kill "$pid" 2>/dev/null
