@@ -178,7 +178,7 @@ handle_feature() {
     log "#$n protected paths"; return
   fi
   if ! ticket=$(ticket_of "$body"); then
-    set_status "$sha" failure "No linked ticket"
+    set_status "$sha" error "No linked ticket"
     comment "$n" "**Codex review** skipped: no linked ticket. Add \`Ticket: <issue>\` to the PR body."
     log "#$n no ticket"; return
   fi
