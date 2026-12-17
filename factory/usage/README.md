@@ -3,7 +3,37 @@
 How to get tokens, wall time and the trace of one factory run, without metered APIs.
 Tested 2026-12-16. All read-only.
 
-## Per run, from the web UIs' own APIs
+## Per-run table: `collect.mjs`
+
+`node factory/usage/collect.mjs <name> [--since ISO] [--until ISO] [--channel chan_...] [--prefixes 'TES|TRI']`
+prints a markdown table of every run in `~/.factory/factory-<name>.log` in the window (default: last 24h),
+one row per Codex review, Gemini build/fix and (with `--channel`) Claude session of that project channel:
+ticket, PR, role, vendor, linked run id, wall time, tokens in/out/cached, steps, cost, result. `--json` for raw rows.
+
+It needs no agent. It starts Chrome headless (`--show` for a window) on its own profile
+`~/.factory/chrome-usage`, runs `page/<vendor>.js` in a tab of each site over CDP, and closes it.
+Once, and again whenever a site signs it out: `node factory/usage/collect.mjs --login`, sign in to
+chatgpt.com, antigravity.google.com and claude.ai in the window that opens, quit it. A site that is signed
+out shows up as a note under the table; the other vendors still fill in.
+
+Without that profile, an agent with Claude in Chrome can do the same: `--plan` prints each vendor's
+origin and expression for `javascript_tool`; save the three results as `{antigravity, codex, claude}` and
+pass `--results file.json`.
+
+| | Source | Gives |
+|---|---|---|
+| Codex review | gate log `review end` + `thread=`; `thread_usage/query_v2` | wall time, verdict; weekly-limit share once processed (`pending` until then, often more than 6h) |
+| Gemini build/fix | `ListConversations` + `GetConversation` on aicode.clients6 | tokens per model call, steps, commands, wall time, web link |
+| Claude session | `/v1/code/channels/<chan>/timeline`, `/v1/code/sessions/<id>`, `/v1/code/sessions/<id>/events` | sums of each turn's `result.usage` (equal to the channel `usage` totals), API-equivalent cost (last `total_cost_usd`), ticket (`Ticket:` line first) and PR from the transcript |
+
+Gemini ids: the CLI id the gate logs (`run=`) is local to agy and is not stored anywhere in the cloud
+conversation. The web conversation is the one in the same cloud project created when agy logs
+`cloudproxy: starting` (within 0.4s on all of 2026-12-16's runs). The gate logs `log=<file>` so the
+collector reads that CLI log from `~/.factory/runs`; it finds it by id when `log=` is missing.
+
+Channels: game-exp `chan_01MfTavFD6FUL8w1HQjE1TeE`, test-proj `chan_0132kGPuKjWgPUCsvxQ94xJe` (its sessions work setup-lab).
+
+## One run's full trace, by hand
 
 Paste a snippet into `javascript_tool` (Claude in Chrome, where the user is signed in) on the
 named origin, after setting `ID`. Auth is the page's session; the snippets borrow it and never print it.
@@ -46,3 +76,5 @@ Antigravity (`~/.local/bin/agy`):
 - `agy -p ... --output-format json` reports `duration_seconds`, `num_turns`, `usage` per run
   (untested with `--remote-agent`).
 - Remote-agent conversations store nothing locally. Use `antigravity-run.js`.
+
+Codex analytics page (chatgpt.com/settings/usage?tab=analytics): per-thread "% of weekly limit" (Top chats, same `thread_usage/query_v2`) lags about a day; collect Codex rows the next day. `GET /backend-api/wham/usage/daily-token-usage-breakdown?start_date&end_date&group_by=day` gives daily % of limit by surface/trigger/model; gate reviews are `surface=cli, turn_trigger=exec`. No token counts anywhere.
