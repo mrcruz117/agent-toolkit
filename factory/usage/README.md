@@ -18,8 +18,8 @@ out shows up as a note under the table; the other vendors still fill in.
 
 claude.ai now blocks the automated profile with a bot check, so Claude rows come from your own Chrome:
 the desktop scheduled task "Factory: Claude usage via Chrome" (08:00) runs `daily.sh claude-plan` in a
-claude.ai tab, which saves `factory-usage-claude-<date>.json` to Downloads. `daily.sh` moves it into
-~/.factory/usage and uses it for the Claude rows. No file: the post has Codex and Gemini only.
+claude.ai tab, which saves `factory-usage-claude-<date>.json` to Downloads, then moves it into
+~/.factory/usage/claude-<date>.json (launchd jobs cannot read Downloads). `daily.sh` uses it for the Claude rows. No file: the post has Codex and Gemini only.
 
 Without that profile, an agent with Claude in Chrome can do the same: `--plan` prints each vendor's
 origin and expression for `javascript_tool`; save the three results as `{antigravity, codex, claude}` and
