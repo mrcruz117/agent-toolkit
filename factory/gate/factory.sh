@@ -12,7 +12,8 @@ CODEX=${CODEX:-codex}
 REVIEW_TIMEOUT=${REVIEW_TIMEOUT:-1800}
 STALE_PENDING=${STALE_PENDING:-3600}
 ERROR_RETRY=${ERROR_RETRY:-600}
-PROTECTED='^(\.claude/skills/|\.agents/skills/|AGENTS\.md$|CLAUDE\.md$|\.github/workflows/)'
+PROTECTED='^(\.claude/skills/|\.agents/skills/)'
+WORKFLOWS='^\.github/workflows/'
 LOG=$DIR/factory-$NAME.log
 LOCK=$DIR/factory-$NAME.lock
 
@@ -149,10 +150,35 @@ $answer" --silent
   log "#$n review end ${sha:0:7} $(( $(date +%s) - start ))s ${verdict:-no verdict}"
   log "#$n review tokens ${sha:0:7} thread=$id $usage skill=$(git -C "$FACTORY" log -1 --format=%h -- skills/review/SKILL.md)$(git -C "$FACTORY" diff --quiet -- skills/review/SKILL.md || echo +dirty)"
   case $verdict in
-    "VERDICT: PASS") set_status "$sha" success PASS && merge "$n" "$sha" squash && delete_head "$n" ;;
+    "VERDICT: PASS") set_status "$sha" success PASS && land "$n" "$sha" ask ;;
     "VERDICT: FAIL") set_status "$sha" failure FAIL ;;
     *) set_status "$sha" error "No verdict on the last line" ;;
   esac
+}
+
+factory_block() {
+  api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$1?ref=$2" 2>/dev/null |
+    sed -n '/<!-- factory:start -->/,/<!-- factory:end -->/p'
+}
+
+owner_approved() {
+  api "repos/$REPO/pulls/$1/reviews?per_page=100" --paginate \
+    --jq "[.[] | select(.user.login == \"$OWNER_LOGIN\" and .commit_id == \"$2\" and .state != \"COMMENTED\")] | last | .state // \"\"" |
+    tail -1 | grep -qx APPROVED
+}
+
+land() {
+  local n=$1 sha=$2
+  if api "repos/$REPO/pulls/$n/files?per_page=100" --paginate --jq '.[].filename' | grep -qE "$WORKFLOWS" &&
+    ! owner_approved "$n" "$sha"; then
+    [ -n "${3:-}" ] || return
+    api "repos/$REPO/labels/owner-approve" --silent 2>/dev/null ||
+      api "repos/$REPO/labels" -f name=owner-approve -f description="Workflow change: owner approves before merge" --silent
+    api "repos/$REPO/issues/$n/labels" -f "labels[]=owner-approve" --silent
+    comment "$n" "**Codex review** passed. Workflow changes need the owner's approval: @$OWNER_LOGIN, approve this PR to merge it."
+    log "#$n awaiting owner approval"; return
+  fi
+  merge "$n" "$sha" squash && delete_head "$n"
 }
 
 delete_head() {
@@ -164,19 +190,27 @@ delete_head() {
 }
 
 handle_feature() {
-  local n=$1 sha=$2 body=$3 st stamp desc ticket rounds behind
+  local n=$1 sha=$2 body=$3 st stamp desc ticket rounds behind files base f
   read -r st stamp desc <<<"$(latest_status "$sha" codex-review "$BOT")"
   case $st in
-    success) merge "$n" "$sha" squash && delete_head "$n"; return ;;
+    success) land "$n" "$sha"; return ;;
     failure) return ;;
     error) { [ "$desc" = "No linked ticket" ] && ticket_of "$body" >/dev/null; } || [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return; log "#$n retry after error" ;;
     pending) [ "$(age "$stamp")" -gt "$STALE_PENDING" ] || return; log "#$n stale pending" ;;
   esac
-  if api "repos/$REPO/pulls/$n/files?per_page=100" --paginate --jq '.[].filename' | grep -qE "$PROTECTED"; then
+  files=$(api "repos/$REPO/pulls/$n/files?per_page=100" --paginate --jq '.[].filename') || return
+  if grep -qE "$PROTECTED" <<<"$files"; then
     set_status "$sha" failure "Touches protected paths"
-    comment "$n" "**Codex review** skipped: this PR touches skills, AGENTS.md, CLAUDE.md, or workflows. Only the owner changes those, through setup.sh."
+    comment "$n" "**Codex review** skipped: this PR touches skills. Only the owner changes those, through setup.sh."
     log "#$n protected paths"; return
   fi
+  base=$(api "repos/$REPO/compare/$INTEGRATION...$sha" --jq .merge_base_commit.sha) || return
+  for f in $(grep -E '^(AGENTS|CLAUDE)\.md$' <<<"$files"); do
+    [ "$(factory_block "$f" "$base")" = "$(factory_block "$f" "$sha")" ] && continue
+    set_status "$sha" failure "Changes the factory block"
+    comment "$n" "**Codex review** skipped: this PR changes the factory block in $f. Only setup.sh changes the factory block."
+    log "#$n factory block changed"; return
+  done
   if ! ticket=$(ticket_of "$body"); then
     set_status "$sha" error "No linked ticket"
     comment "$n" "**Codex review** skipped: no linked ticket. Add \`Ticket: <issue>\` to the PR body."
