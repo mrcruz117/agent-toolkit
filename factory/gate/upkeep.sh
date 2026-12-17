@@ -26,7 +26,7 @@ PLIST
   exit 0
 fi
 
-PROMPT="Run the upkeep skill in .agents/skills/upkeep/SKILL.md for this repo (mrcruz117/triage). PRs: small, one concern each, base branch lab, and the body must include the line 'Ticket: TRI-1'. Report: one comment for this run on Linear issue TRI-1; if you cannot reach Linear, comment on the pinned GitHub issue titled 'upkeep' in this repo (create and pin it if missing). Work unattended; do not wait for replies."
+PROMPT="First: for each open PR in this repo whose body has 'Ticket: TRI-1' and whose latest Codex review says VERDICT: FAIL, fix the findings and push to that PR. Then run the upkeep skill in .agents/skills/upkeep/SKILL.md for this repo (mrcruz117/triage). PRs: small, one concern each, base branch lab, and the body must include the line 'Ticket: TRI-1'. Report: one comment for this run on Linear issue TRI-1; if you cannot reach Linear, comment on the pinned GitHub issue titled 'upkeep' in this repo (create and pin it if missing). Work unattended; do not wait for replies."
 LOG=$DIR/run-$(date +%Y%m%d-%H%M).log
 cd "$DIR"
 expect -f - "$AGY" "$PROMPT" "$LOG" <<'EXP'
