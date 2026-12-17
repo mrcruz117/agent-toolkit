@@ -257,6 +257,44 @@ sync_integration() {
     log "$INTEGRATION fast-forwarded to $DEFAULT ${d:0:7}" || log "$INTEGRATION fast-forward failed"
 }
 
+upkeep_to_linear() {
+  local seen=$DIR/upkeep-$NAME.last open up health new last team label lup n title url body id li
+  [ "${TRACKER:-}" = linear ] && [ -n "${LINEAR_TEAM:-}" ] || return 0
+  open=$(api "repos/$REPO/issues?state=open&per_page=100" --paginate \
+    --jq '.[] | select(.pull_request == null) | select(.title == "upkeep" or any(.labels[]; .name == "health")) |
+          [.number, .title, .html_url, (.body // "" | @base64)] | @tsv') || return
+  up=$(awk -F'\t' '$2 == "upkeep" {print $1; exit}' <<<"$open")
+  health=$(awk -F'\t' '$2 != "upkeep"' <<<"$open")
+  last=$(cat "$seen" 2>/dev/null || echo 0)
+  new=
+  [ -n "$up" ] && new=$(api "repos/$REPO/issues/$up/comments?per_page=100" --paginate \
+    --jq ".[] | select(.id > $last) | [.id, .html_url, (.body | @base64)] | @tsv")
+  [ -n "$health$new" ] || return 0
+  read -r team label lup <<<"$(linear 'query($k: String!) { teams(filter: {key: {eq: $k}}) { nodes { id labels(filter: {name: {eq: "health"}}) { nodes { id } } issues(filter: {title: {eq: "upkeep"}}) { nodes { id } } } } }' \
+    "$(jq -nc --arg k "$LINEAR_TEAM" '{k: $k}')" | jq -r '.data.teams.nodes[0] // empty | "\(.id) \(.labels.nodes[0].id // "-") \(.issues.nodes[0].id // "-")"')"
+  [ -n "$team" ] || { log "upkeep: no Linear team $LINEAR_TEAM"; return; }
+  while IFS=$'\t' read -r n title url body; do
+    [ -n "$n" ] || continue
+    li=$(linear 'mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { identifier url } } }' \
+      "$(jq -nc --arg t "$team" --arg l "$label" --arg ti "$title" --arg d "$(printf '%s' "$body" | openssl base64 -d -A)" --arg u "$url" \
+        '{i: {teamId: $t, title: $ti, description: "\($d)\n\nFrom GitHub: \($u)", labelIds: ([$l] - ["-"])}}')" |
+      jq -er '.data.issueCreate.issue | "\(.identifier) \(.url)"') || { log "upkeep: #$n Linear create failed"; continue; }
+    comment "$n" "Moved to Linear: [${li%% *}](${li#* })"
+    api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed --silent
+    log "upkeep: #$n moved to ${li%% *}"
+  done <<<"$health"
+  [ "$lup" != - ] || { [ -z "$new" ] || log "upkeep: no Linear issue titled upkeep"; return; }
+  while IFS=$'\t' read -r id url body; do
+    [ -n "$id" ] || continue
+    linear 'mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }' \
+      "$(jq -nc --arg i "$lup" --arg b "$(printf '%s' "$body" | openssl base64 -d -A)" --arg u "$url" '{i: {issueId: $i, body: "\($b)\n\nFrom GitHub: \($u)"}}')" |
+      jq -e '.data.commentCreate.success' >/dev/null || { log "upkeep: comment $id Linear copy failed"; return; }
+    echo "$id" > "$seen"; log "upkeep: comment $id copied"
+  done <<<"$new"
+}
+
+upkeep_to_linear
+
 api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
   --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
         [.number, .head.sha, .base.ref, .head.ref, (.body // "" | @base64)] | @tsv' |
