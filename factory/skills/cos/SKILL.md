@@ -24,6 +24,8 @@ No notes. State = tracker, PRs, branches, threads. Rebuild on every wake.
 Queue empty → `health` tickets, one at a time.
 
 ## Delegate
+- Pick the builder by fit: gemini for mechanical or wide work (sweeps, renames, tests, docs); claude for design-heavy or unclear work.
+- Builder gemini → no thread. Move the ticket to Todo; the gate starts the run, posts its id on the ticket, and re-runs it on FAIL or conflict.
 - Pick: ready tickets, blockers closed, lowest number first.
 - One unit first, then fan out.
 - Brief: first line "/<skill> read the <skill> skill directly before anything else if you cant load it", then ticket link, done-when.
@@ -86,7 +88,7 @@ Slice the spec into tracer bullets:
 
 ```
 Spec: #<n>
-Builder: claude   (also as label)
+Builder: claude | gemini   (also as label)
 Blocked by: #<n>, … | none
 
 ## Current behavior
