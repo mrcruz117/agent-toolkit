@@ -1,0 +1,7 @@
+interface:
+  display_name: "catchup"
+  short_description: "Catch up since my last message"
+  default_prompt: "Use $catchup to catch me up since my last message."
+
+policy:
+  allow_implicit_invocation: false
