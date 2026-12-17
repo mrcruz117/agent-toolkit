@@ -383,10 +383,10 @@ upkeep_to_linear() {
           [.number, .title, .html_url, (.body // "" | @base64)] | @tsv') || return
   up=$(awk -F'\t' '$2 == "upkeep" {print $1; exit}' <<<"$open")
   health=$(awk -F'\t' '$2 != "upkeep"' <<<"$open")
-  last=$(cat "$seen" 2>/dev/null || echo 0)
+  last=$(cat "$seen" 2>/dev/null); [[ $last =~ ^[0-9]+$ ]] || last=0
   new=
-  [ -n "$up" ] && new=$(api "repos/$REPO/issues/$up/comments?per_page=100" --paginate \
-    --jq ".[] | select(.id > $last) | [.id, .html_url, (.body | @base64)] | @tsv")
+  [ -n "$up" ] && { new=$(api "repos/$REPO/issues/$up/comments?per_page=100" --paginate \
+    --jq ".[] | select(.id > $last) | [.id, .html_url, (.body | @base64)] | @tsv") || return; }
   [ -n "$health$new" ] || return 0
   read -r team label lup <<<"$(linear 'query($k: String!) { teams(filter: {key: {eq: $k}}) { nodes { id labels(filter: {name: {eq: "health"}}) { nodes { id } } issues(filter: {title: {eq: "upkeep"}}) { nodes { id } } } } }' \
     "$(jq -nc --arg k "$LINEAR_TEAM" '{k: $k}')" | jq -r '.data.teams.nodes[0] // empty | "\(.id) \(.labels.nodes[0].id // "-") \(.issues.nodes[0].id // "-")"')"
@@ -408,7 +408,7 @@ upkeep_to_linear() {
   done <<<"$health"
   [ "$lup" != - ] || { [ -z "$new" ] || log "upkeep: no Linear issue titled upkeep"; return; }
   while IFS=$'\t' read -r id url body; do
-    [ -n "$id" ] || continue
+    [[ $id =~ ^[0-9]+$ ]] || continue
     linear 'mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }' \
       "$(jq -nc --arg i "$lup" --arg b "$(printf '%s' "$body" | openssl base64 -d -A)" --arg u "$url" '{i: {issueId: $i, body: "\($b)\n\nFrom GitHub: \($u)"}}')" |
       jq -e '.data.commentCreate.success' >/dev/null || { log "upkeep: comment $id Linear copy failed"; return; }
