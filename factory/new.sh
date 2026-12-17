@@ -122,12 +122,20 @@ step_gate() {
   "$FACTORY/gate/install.sh" "$NAME" || fail "gate install"
 }
 
+step_upkeep() {
+  [ -f "$ENV_FILE" ] || { say SKIP "upkeep (needs env)"; return; }
+  if launchctl print "gui/$(id -u)/$LABEL-upkeep" >/dev/null 2>&1; then ok "upkeep $LABEL-upkeep"; return; fi
+  changed "install upkeep $LABEL-upkeep (daily Gemini run)" || return 0
+  "$FACTORY/gate/upkeep.sh" "$NAME" install || fail "upkeep install"
+}
+
 step_repo
 step_linear
 step_env
 step_app
 step_setup
 step_gate
+step_upkeep
 
 if [ $FAILED = 1 ]; then echo "new: FAILED"; exit 1; fi
 if [ $DRIFT = 1 ]; then echo "new: drift (run without --check to fix)"; exit 1; fi

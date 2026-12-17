@@ -293,7 +293,28 @@ upkeep_to_linear() {
   done <<<"$new"
 }
 
+upkeep_report_check() {
+  local started=$DIR/upkeep/$NAME.started checked=$DIR/upkeep/$NAME.checked t iso r team label
+  [ "${TRACKER:-}" = linear ] && [ -n "${LINEAR_TEAM:-}" ] && [ -f "$started" ] || return 0
+  t=$(cat "$started")
+  [ "$(cat "$checked" 2>/dev/null)" != "$t" ] && [ $(( $(date +%s) - t )) -gt "${UPKEEP_REPORT_WAIT:-7200}" ] || return 0
+  iso=$(date -u -r "$t" +%FT%TZ)
+  r=$(linear 'query($k: String!, $s: DateTimeOrDuration!) { teams(filter: {key: {eq: $k}}) { nodes { id labels(filter: {name: {eq: "health"}}) { nodes { id } } issues(filter: {title: {eq: "upkeep"}}) { nodes { comments(filter: {createdAt: {gt: $s}}) { nodes { id } } } } } } }' \
+    "$(jq -nc --arg k "$LINEAR_TEAM" --arg s "$iso" '{k: $k, s: $s}')" |
+    jq -er '.data.teams.nodes[0] | "\(.id) \(.labels.nodes[0].id // "-") \(.issues.nodes[0].comments.nodes | length)"') || { log "upkeep: report check failed"; return; }
+  read -r team label n <<<"$r"
+  if [ "$n" = 0 ]; then
+    linear 'mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { identifier } } }' \
+      "$(jq -nc --arg t "$team" --arg l "$label" --arg ti "upkeep: no report from the $iso run" --arg d "The daily upkeep run started at $iso left no report on the upkeep issue. Mac-side log: ~/.factory/upkeep/$NAME-*.log. Check the Antigravity remote agent run." \
+        '{i: {teamId: $t, title: $ti, description: $d, labelIds: ([$l] - ["-"])}}')" |
+      jq -er .data.issueCreate.issue.identifier >/dev/null || { log "upkeep: missing-report alert failed"; return; }
+    log "upkeep: no report from the $iso run, alert filed"
+  fi
+  echo "$t" > "$checked"
+}
+
 upkeep_to_linear
+upkeep_report_check
 
 api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
   --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
