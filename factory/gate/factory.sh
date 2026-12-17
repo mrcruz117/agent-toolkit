@@ -49,7 +49,7 @@ comment() { api "repos/$REPO/issues/$1/comments" -f body="$2" --silent; }
 latest_status() {
   local who=${3:-}
   api "repos/$REPO/commits/$1/statuses?per_page=100" \
-    --jq "[.[] | select(.context == \"$2\" and (\"$who\" == \"\" or .creator.login == \"$who\"))][0] | if . then \"\(.state) \(.updated_at)\" else \"none -\" end"
+    --jq "[.[] | select(.context == \"$2\" and (\"$who\" == \"\" or .creator.login == \"$who\"))][0] | if . then \"\(.state) \(.updated_at) \(.description // \"\")\" else \"none -\" end"
 }
 
 age() { echo $(( $(date +%s) - $(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$1" +%s) )); }
@@ -164,12 +164,12 @@ delete_head() {
 }
 
 handle_feature() {
-  local n=$1 sha=$2 body=$3 st stamp ticket rounds behind
-  read -r st stamp <<<"$(latest_status "$sha" codex-review "$BOT")"
+  local n=$1 sha=$2 body=$3 st stamp desc ticket rounds behind
+  read -r st stamp desc <<<"$(latest_status "$sha" codex-review "$BOT")"
   case $st in
     success) merge "$n" "$sha" squash && delete_head "$n"; return ;;
     failure) return ;;
-    error) [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return; log "#$n retry after error" ;;
+    error) { [ "$desc" = "No linked ticket" ] && ticket_of "$body" >/dev/null; } || [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return; log "#$n retry after error" ;;
     pending) [ "$(age "$stamp")" -gt "$STALE_PENDING" ] || return; log "#$n stale pending" ;;
   esac
   if api "repos/$REPO/pulls/$n/files?per_page=100" --paginate --jq '.[].filename' | grep -qE "$PROTECTED"; then
@@ -208,9 +208,9 @@ verified_on_spec() {
 handle_promotion() {
   local n=$1 sha=$2 head=$3 body=$4 st stamp
   [ "$head" = "$INTEGRATION" ] || return
-  read -r st stamp <<<"$(latest_status "$sha" factory-verify)"
+  read -r st stamp _ <<<"$(latest_status "$sha" factory-verify)"
   [ "$st" = success ] || verified_on_spec "$sha" "$body" || return
-  read -r st stamp <<<"$(latest_status "$sha" codex-review "$BOT")"
+  read -r st stamp _ <<<"$(latest_status "$sha" codex-review "$BOT")"
   [ "$st" = success ] || set_status "$sha" success "Verified feature; promoting"
   merge "$n" "$sha" merge || return
   sync_integration
