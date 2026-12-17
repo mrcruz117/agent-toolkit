@@ -25,6 +25,31 @@ Without that profile, an agent with Claude in Chrome can do the same: `--plan` p
 origin and expression for `javascript_tool`; save the three results as `{antigravity, codex, claude}` and
 pass `--results file.json`.
 
+### Claude rows from telemetry (preferred)
+
+Cloud sessions send their own OpenTelemetry events when their environment sets the `OTEL_*` variables
+(see `research-claude-usage.md`). `otel.mjs install` makes a token in `~/.factory/otel-token` (mode 600,
+never printed) and adds launchd job `com.factory.otel`: an OTLP/HTTP receiver on `127.0.0.1:4318`
+(JSON or protobuf, gzip ok) that needs `Authorization: Bearer <token>` and appends each log event to
+`~/.factory/usage/otel/<UTC date>.jsonl`. It keeps the attributes but not prompt text or `user.email`:
+from a `user_prompt` it keeps only the `Ticket:` line ids, other ticket ids and PR numbers. Metrics are accepted and dropped.
+
+collect.mjs reads these files first (`otel.mjs sessions` prints the same sums). Per `ccr.session.id`
+(else `session.id`): `api_request` tokens and `cost_usd` summed (deduped by `request_id`, since the exporter
+resends batches), steps = prompts, wall = first to last event, ticket from the `Ticket:` line, else a
+`factory.ticket` attribute, else any id in the prompts; URL `claude.ai/code/session_…`. A session belongs to
+repo `<name>` if its `factory.project` resource attribute is `<name>`, or, without one, if its ticket matches
+`USAGE_PREFIXES`; others are counted in a note. The Chrome file still fills titles and sessions telemetry
+lacks (noted), so it doubles as a cross-check; `--no-otel` skips telemetry. Nothing is kept while the Mac
+sleeps or the receiver is down: the exporter does not retry for long. Test: `node --test factory/usage/otel.test.mjs`.
+
+Setup: cloud VMs reach the receiver through Tailscale Funnel (`tailscale funnel --bg 4318`, free personal
+account, stable `https://<mac>.<tailnet>.ts.net`). Each project's cloud environment gets
+`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
+`OTEL_EXPORTER_OTLP_ENDPOINT=https://<mac>.<tailnet>.ts.net`, `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer <token>`,
+`OTEL_LOG_USER_PROMPTS=1`, `OTEL_RESOURCE_ATTRIBUTES=factory.project=<repo name>`, and the funnel host in its
+allowed domains. Anyone who can use the environment can read the token; it only lets them append usage lines.
+
 | | Source | Gives |
 |---|---|---|
 | Codex review | gate log `review end` + `thread=`; `thread_usage/query_v2` | wall time, verdict; weekly-limit share once processed (`pending` until then, often more than 6h) |
