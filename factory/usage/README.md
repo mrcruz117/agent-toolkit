@@ -76,3 +76,5 @@ Antigravity (`~/.local/bin/agy`):
 - `agy -p ... --output-format json` reports `duration_seconds`, `num_turns`, `usage` per run
   (untested with `--remote-agent`).
 - Remote-agent conversations store nothing locally. Use `antigravity-run.js`.
+
+Codex analytics page (chatgpt.com/settings/usage?tab=analytics): per-thread "% of weekly limit" (Top chats, same `thread_usage/query_v2`) lags about a day; collect Codex rows the next day. `GET /backend-api/wham/usage/daily-token-usage-breakdown?start_date&end_date&group_by=day` gives daily % of limit by surface/trigger/model; gate reviews are `surface=cli, turn_trigger=exec`. No token counts anywhere.
