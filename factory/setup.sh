@@ -268,6 +268,5 @@ if [ $FAILED = 1 ]; then echo "setup: FAILED"; exit 1; fi
 if [ $DRIFT = 1 ]; then echo "setup: drift (run without --check to fix)"; exit 1; fi
 echo "setup: clean"
 [ $CHECK_ONLY = 1 ] && exit 0
-echo
-echo "----- paste into the Claude Project instructions -----"
-sed '1,/^---$/{/^---$/!d;};1,/^---$/d' "$FACTORY/skills/cos/SKILL.md"
+echo "coordinator: the claude.ai plugin Cos serves every project. After changing skills/cos/SKILL.md,"
+echo "  replace its skills/cos/SKILL.md (Plugins > Cos > Files > Edit) with $FACTORY/skills/cos/SKILL.md"

@@ -33,6 +33,20 @@ collector reads that CLI log from `~/.factory/runs`; it finds it by id when `log
 
 Channels: game-exp `chan_01MfTavFD6FUL8w1HQjE1TeE`, test-proj `chan_0132kGPuKjWgPUCsvxQ94xJe` (its sessions work setup-lab).
 
+## Daily: `daily.sh`
+
+`daily.sh install` adds launchd job `com.factory.usage` (08:30). Each run, for every `~/.factory/<name>.env`
+with `USAGE_CHANNEL` (also `USAGE_PREFIXES`, `USAGE_DASHBOARD`), it runs `collect.mjs --show --json` over the
+last 48h (Codex numbers lag about a day, so each run re-collects the day before), keeps the rows in
+`~/.factory/usage/<name>-<date>.json`, and comments on that repo's Linear issue `usage` (setup.sh creates it):
+a per-vendor summary for the last 24h, the dashboard link, and the rows as a ```json block. Windows overlap:
+readers keep the newest copy of each run `id`. The usage dashboard reads these comments through the Linear
+connector; retro reads them too. A Chrome window shows for about a minute while it runs.
+`daily.sh <name>` runs one repo now. Logs: `~/.factory/usage/daily.{out,err}`.
+
+Review rounds: `review rN` counts failed rounds since the PR was last parked, so a PR the coordinator
+unparks starts again at r1.
+
 ## One run's full trace, by hand
 
 Paste a snippet into `javascript_tool` (Claude in Chrome, where the user is signed in) on the
