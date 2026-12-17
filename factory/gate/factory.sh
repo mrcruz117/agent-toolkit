@@ -181,6 +181,23 @@ dispatch() {
   echo "$id"
 }
 
+stalled_fix() {
+  local n=$1 sha=$2 stamp=$3 f=$DIR/runs/$NAME-pr$1.wait lim=${BUILDER_TIMEOUT:-3600} t v prev at
+  [ "$(age "$stamp")" -gt "$lim" ] || return 0
+  t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
+  [ "$(fail_rounds "$n")" -lt "$MAX_ROUNDS" ] || return 0
+  read -r prev at 2>/dev/null <"$f" || prev=
+  if [ "$prev" != "$sha" ]; then
+    echo "$sha $(date +%s)" >"$f"
+    log "#$n $v fix run did not push in time, re-dispatching"
+    redispatch "$n" "The previous fix run did not push within the time limit. Read the latest Codex review on this PR and fix each finding. Avoid commands that wait on stdin; give long checks a timeout."
+  elif [ $(( $(date +%s) - at )) -gt "$lim" ]; then
+    api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
+    comment "$n" "**Codex review** stopped: the $v fix run did not push within $((lim / 60)) minutes, twice. Labelled parked for the coordinator."
+    log "#$n parked: $v fix run never pushed"; rm -f "$f"
+  fi
+}
+
 redispatch() {
   local n=$1 task=$2 t v
   t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
@@ -263,7 +280,7 @@ handle_feature() {
   [ -n "$st" ] || return
   case $st in
     success) land "$n" "$sha"; return ;;
-    failure) return ;;
+    failure) stalled_fix "$n" "$sha" "$stamp"; return ;;
     error) case $desc in
         "Merge conflict") return ;;
         "No linked ticket") ticket_of "$body" >/dev/null || return ;;
