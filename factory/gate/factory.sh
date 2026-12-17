@@ -425,7 +425,7 @@ build_watch() {
     [ $(( $(date +%s) - at )) -gt "$lim" ] || continue
     for br in $(api "repos/$REPO/pulls?state=all&per_page=100" --jq '.[].head.ref' | grep -i "/$(tr A-Z a-z <<<"$t")\$"); do rm -f "$f"; continue 2; done
     linear 'mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }' \
-      "$(jq -nc --arg i "$t" --arg b "The gate's build run $id opened no PR within $((lim / 60)) minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry." '{i: {issueId: $i, body: $b}}')" >/dev/null &&
+      "$(jq -nc --arg i "$t" --arg b "The gate build run $id opened no PR within $((lim / 60)) minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry." '{i: {issueId: $i, body: $b}}')" >/dev/null &&
       { log "$t build: no PR after $((lim / 60))m, ticket told"; rm -f "$f"; }
   done
 }
