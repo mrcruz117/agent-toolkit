@@ -450,6 +450,14 @@ upkeep_report_check() {
   echo "$t" > "$checked"
 }
 
+gemini_waiting() {
+  local stamp=$DIR/gemini-waiting-$NAME.last
+  [ "${GEMINI_WATCH:-}" = 1 ] && [ "${TRACKER:-}" = linear ] || return 0
+  [ $(( $(date +%s) - $(cat "$stamp" 2>/dev/null || echo 0) )) -ge "${GEMINI_WATCH_EVERY:-600}" ] || return 0
+  date +%s > "$stamp"
+  "$FACTORY/gate/gemini-waiting.sh" "$NAME" >/dev/null 2>&1
+}
+
 main() {
   [ $# -eq 1 ] || { echo "usage: factory.sh <repo-name>" >&2; exit 2; }
   NAME=$1
@@ -505,6 +513,7 @@ main() {
       "$DEFAULT") handle_promotion "$n" "$sha" "$head" "$body" ;;
     esac
   done
+  gemini_waiting
 }
 
 main "$@"; exit
