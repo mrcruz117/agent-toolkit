@@ -425,6 +425,21 @@ upkeep_to_linear() {
       jq -e '.data.commentCreate.success' >/dev/null || { log "upkeep: comment $id Linear copy failed"; return; }
     echo "$id" > "$seen"; log "upkeep: comment $id copied"
   done <<<"$new"
+  [ -n "$new" ] || return 0
+  upkeep_rotate "$up"
+}
+
+# One issue per run: the copied report's issue closes; a fresh pinned one links back to it.
+upkeep_rotate() {
+  local old fresh
+  old=$(api "repos/$REPO/issues/$1" --jq '"\(.node_id) \(.html_url)"') || return
+  fresh=$(api "repos/$REPO/issues" -f title=upkeep \
+    -f body="Upkeep report for the next run goes here as one comment. Previous run: ${old#* }" --jq .node_id) ||
+    { log "upkeep: new issue failed"; return; }
+  api graphql -f query='mutation($o: ID!, $n: ID!) { unpinIssue(input: {issueId: $o}) { issue { id } } pinIssue(input: {issueId: $n}) { issue { id } } }' \
+    -f o="${old%% *}" -f n="$fresh" --silent || log "upkeep: pin swap failed"
+  api -X PATCH "repos/$REPO/issues/$1" -f state=closed -f state_reason=completed --silent || log "upkeep: #$1 close failed"
+  log "upkeep: #$1 closed, fresh issue opened"
 }
 
 build_watch() {
