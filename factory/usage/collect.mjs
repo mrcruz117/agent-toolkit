@@ -99,7 +99,10 @@ async function browser() {
     else if (m.method) for (const w of [...waiters]) if (w.method === m.method && w.sessionId === m.sessionId) { waiters.splice(waiters.indexOf(w), 1); w.ok(m.params); }
   };
   const send = (method, params = {}, sessionId) => new Promise((ok, bad) => { const id = ++seq; pending.set(id, [ok, bad]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
-  const once = (method, sessionId, ms = 45000) => new Promise((ok, bad) => { const w = { method, sessionId, ok }; waiters.push(w); setTimeout(() => bad(new Error(method + " timeout")), ms); });
+  const once = (method, sessionId, ms = 45000) => new Promise((ok, bad) => {
+    const t = setTimeout(() => bad(new Error(method + " timeout")), ms);
+    waiters.push({ method, sessionId, ok: v => { clearTimeout(t); ok(v); } });
+  });
   return {
     async eval(url, fn, arg) {
       const { targetId } = await send("Target.createTarget", { url: "about:blank" });

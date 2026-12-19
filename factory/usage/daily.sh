@@ -110,7 +110,7 @@ post() (
   fi
   body=$(jq -r --arg img "$img" -f "$HERE/comment.jq" "$json")
   linear 'mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }' \
-    "$(jq -nc --arg id "$issue" --arg b "$body" '{i: {issueId: $id, body: $b}}')" >/dev/null
+    "$(jq -nc --arg id "$issue" --arg b "$body" '{i: {issueId: $id, body: $b}}')" >/dev/null || exit 1
   echo "$(date -u +%FT%TZ) $NAME: $(jq '.rows | length' "$json") rows posted${img:+ with card}"
 )
 
