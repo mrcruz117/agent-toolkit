@@ -49,8 +49,20 @@ if [ "$TICKET" = - ]; then
 fi
 
 PROMPT="First: for each open PR in this repo whose body has 'Ticket: $TICKET' and whose latest Codex review says VERDICT: FAIL, fix the findings and push to that PR. Then run the upkeep skill in .agents/skills/upkeep/SKILL.md for this repo ($REPO). PRs: small, one concern each, base branch ${INTEGRATION:-dev}, and the body must include the line 'Ticket: $TICKET'. Report: one comment for this run on Linear issue $TICKET; if you cannot reach Linear, comment on the pinned GitHub issue titled 'upkeep' in this repo (create and pin it if missing). Work unattended; do not wait for replies."
+start_run() {
+  date +%s > "$RUNS/$NAME.started"
+  printf '%s' "$PROMPT" > "${LOG%.log}.prompt"
+  GEMINI_MODEL=$MODEL AGY=$AGY "$(dirname "$0")/agy-remote.sh" "$REPO" "${LOG%.log}.prompt" "$LOG"
+}
+# Antigravity caps Gemini's cloud machine time per day. If builds used it up, run right after the reset (midnight Pacific).
 LOG=$RUNS/$NAME-$(date +%Y%m%d-%H%M).log
-date +%s > "$RUNS/$NAME.started"
-printf '%s' "$PROMPT" > "${LOG%.log}.prompt"
-CONV=$(GEMINI_MODEL=$MODEL AGY=$AGY "$(dirname "$0")/agy-remote.sh" "$REPO" "${LOG%.log}.prompt" "$LOG")
+if ! CONV=$(start_run); then
+  grep -q resource_exhausted "$LOG" || exit 1
+  rm -f "$RUNS/$NAME.started"
+  until=$(TZ=America/Los_Angeles date -j -f '%Y-%m-%d %H:%M' "$(TZ=America/Los_Angeles date -v+1d +%Y-%m-%d) 00:05" +%s)
+  echo "$NAME upkeep: Gemini's daily cloud time is used up; starting after the reset at $(date -r "$until" '+%H:%M %Z')"
+  sleep $(( until - $(date +%s) ))
+  LOG=$RUNS/$NAME-$(date +%Y%m%d-%H%M).log
+  CONV=$(start_run)
+fi
 echo "started $NAME upkeep ($TICKET): conversation $CONV, log $LOG"
