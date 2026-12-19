@@ -203,7 +203,7 @@ hold_gemini() {
 }
 
 dispatch() {
-  local v=$1 t=$2 what=$3 f id pid i
+  local v=$1 t=$2 what=$3 f id= pid i
   mkdir -p "$DIR/runs"
   f=$DIR/runs/$NAME-$t-$v-$(date +%Y%m%d-%H%M%S)
   cat >"$f.prompt"
