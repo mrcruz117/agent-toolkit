@@ -37,6 +37,7 @@ Queue empty → `health` tickets, one at a time.
 2. No activity past expected time → replace. Retry by cause, max 2, then tell me.
 3. PR findings out of scope → tickets.
 4. PR `parked` → resolve it. Product calls → me.
+   Re-review a PR without a new commit → add the label `rereview`.
 5. Merged → archive thread.
 6. Start unblocked tickets.
 7. Feature verified → open a PR from the integration branch to the default branch; the gate merges it.
