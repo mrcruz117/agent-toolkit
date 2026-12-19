@@ -299,6 +299,7 @@ handle_feature() {
     failure) stalled_fix "$n" "$sha" "$stamp"; return ;;
     error) case $desc in
         "Merge conflict") stalled_fix "$n" "$sha" "$stamp"; return ;;
+        "Re-review requested") ;;
         "No linked ticket") ticket_of "$body" >/dev/null || return ;;
         *) [ "$(age "$stamp")" -gt "$ERROR_RETRY" ] || return ;;
       esac
@@ -503,11 +504,16 @@ main() {
 
   api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
     --jq '.[] | select(.draft | not) | select(any(.labels[]; .name == "parked") | not) |
-          [.number, .head.sha, .base.ref, .head.ref, (.body // "" | @base64)] | @tsv' |
-  while IFS=$'\t' read -r n sha base head body; do
+          [.number, .head.sha, .base.ref, .head.ref, ([.labels[].name] | join(",") | if . == "" then "-" else . end), (.body // "" | @base64)] | @tsv' |
+  while IFS=$'\t' read -r n sha base head labels body; do
     refresh_token || break
     body=$(printf '%s' "$body" | openssl base64 -d -A)
     PR_HEAD=$head PR_BODY=$body PR_SHA=$sha
+    if [[ ,$labels, == *,rereview,* ]]; then
+      api -X DELETE "repos/$REPO/issues/$n/labels/rereview" --silent || continue
+      set_status "$sha" error "Re-review requested"
+      log "#$n re-review requested"
+    fi
     case $base in
       "$INTEGRATION") handle_feature "$n" "$sha" "$body" ;;
       "$DEFAULT") handle_promotion "$n" "$sha" "$head" "$body" ;;
