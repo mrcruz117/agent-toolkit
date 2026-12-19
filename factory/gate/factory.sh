@@ -187,7 +187,13 @@ builder_prompt() {
 
 # Antigravity caps Gemini's cloud machine time per day (it resets at midnight Pacific).
 # Once a run is refused for that, Gemini work waits for the reset instead of failing.
-gemini_held() { [ "$(date +%s)" -lt "$(cat "$DIR/gemini-held-until" 2>/dev/null || echo 0)" ]; }
+# With GEMINI_LOCAL=1, Gemini work runs on this machine instead (up to GEMINI_LOCAL_MAX at once).
+cloud_held() { [ "$(date +%s)" -lt "$(cat "$DIR/gemini-held-until" 2>/dev/null || echo 0)" ]; }
+local_free() {
+  [ "${GEMINI_LOCAL:-}" = 1 ] &&
+    [ "$("${TMUX_BIN:-/opt/homebrew/bin/tmux}" -L factory-local ls 2>/dev/null | wc -l)" -lt "${GEMINI_LOCAL_MAX:-2}" ]
+}
+gemini_held() { cloud_held && ! local_free; }
 
 hold_gemini() {
   local d
@@ -210,10 +216,11 @@ dispatch() {
       kill "$pid" 2>/dev/null
       id=$(jq -r 'select(.type == "thread.started") | .thread_id' "$f.log" 2>/dev/null | head -1) ;;
     gemini)
-      id=$(env -u GH_TOKEN GEMINI_MODEL="${GEMINI_MODEL:-gemini-4-neon-high}" "$FACTORY/gate/agy-remote.sh" "$REPO" "$f.prompt" "$f.log" 2>"$f.err") ;;
+      cloud_held || id=$(env -u GH_TOKEN GEMINI_MODEL="${GEMINI_MODEL:-gemini-4-neon-high}" "$FACTORY/gate/agy-remote.sh" "$REPO" "$f.prompt" "$f.log" 2>"$f.err")
+      [ -z "$id" ] && grep -q resource_exhausted "$f.err" 2>/dev/null && hold_gemini
+      [ -z "$id" ] && cloud_held && local_free && id=$("$FACTORY/gate/agy-local.sh" "$REPO" "$f.prompt" "$f.log" 2>>"$f.err") ;;
   esac
   if [ -z "$id" ]; then
-    [ "$v" = gemini ] && grep -q resource_exhausted "$f.err" && hold_gemini
     log "$t $what: $v dispatch failed, see $f.err"; return 1
   fi
   log "$t $what: $v dispatched run=$id log=${f##*/}"
