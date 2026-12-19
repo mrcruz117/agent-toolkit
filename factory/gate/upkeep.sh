@@ -22,7 +22,7 @@ if [ "${2:-}" = install ]; then
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>$(cd "$(dirname "$0")" && pwd)/upkeep.sh</string><string>$NAME</string></array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string></dict>
-  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>1</integer><key>Minute</key><integer>0</integer></dict>
   <key>StandardOutPath</key><string>$RUNS/$NAME.out</string>
   <key>StandardErrorPath</key><string>$RUNS/$NAME.err</string>
 </dict>
@@ -30,7 +30,7 @@ if [ "${2:-}" = install ]; then
 PLIST
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  echo "installed $LABEL (daily 09:00)"
+  echo "installed $LABEL (daily 01:00, near the end of the Antigravity day so builds get its cloud time first)"
   exit 0
 fi
 [ $# -eq 1 ] || usage

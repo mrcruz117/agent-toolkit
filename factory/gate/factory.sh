@@ -185,6 +185,17 @@ builder_prompt() {
     "Its spec:" "$sbody"
 }
 
+# Antigravity caps Gemini's cloud machine time per day (it resets at midnight Pacific).
+# Once a run is refused for that, Gemini work waits for the reset instead of failing.
+gemini_held() { [ "$(date +%s)" -lt "$(cat "$DIR/gemini-held-until" 2>/dev/null || echo 0)" ]; }
+
+hold_gemini() {
+  local d
+  d=$(TZ=America/Los_Angeles date -v+1d +%Y-%m-%d)
+  TZ=America/Los_Angeles date -j -f '%Y-%m-%d %H:%M' "$d 00:05" +%s >"$DIR/gemini-held-until"
+  log "gemini: daily cloud time used up; holding Gemini work until $(date -r "$(cat "$DIR/gemini-held-until")" '+%H:%M %Z')"
+}
+
 dispatch() {
   local v=$1 t=$2 what=$3 f id pid i
   mkdir -p "$DIR/runs"
@@ -201,7 +212,10 @@ dispatch() {
     gemini)
       id=$(env -u GH_TOKEN GEMINI_MODEL="${GEMINI_MODEL:-gemini-4-neon-high}" "$FACTORY/gate/agy-remote.sh" "$REPO" "$f.prompt" "$f.log" 2>"$f.err") ;;
   esac
-  if [ -z "$id" ]; then log "$t $what: $v dispatch failed, see $f.err"; return 1; fi
+  if [ -z "$id" ]; then
+    [ "$v" = gemini ] && grep -q resource_exhausted "$f.err" && hold_gemini
+    log "$t $what: $v dispatch failed, see $f.err"; return 1
+  fi
   log "$t $what: $v dispatched run=$id log=${f##*/}"
   echo "$id"
 }
@@ -210,6 +224,7 @@ stalled_fix() {
   local n=$1 sha=$2 stamp=$3 f=$DIR/runs/$NAME-pr$1.wait lim=${BUILDER_TIMEOUT:-3600} t v prev at stuck
   case $PR_HEAD in gemini/*|codex/*) ;; *) return 0 ;; esac
   t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
+  [ "$v" = gemini ] && gemini_held && return 0
   stuck=$(api "repos/$REPO/issues/$n/comments?since=$stamp&per_page=100" --paginate \
     --jq '.[] | select(.created_at >= "'"$stamp"'" and (.body | ltrimstr(" ") | startswith("STUCK:"))) | .html_url' | tail -1) || return 0
   if [ -n "$stuck" ]; then
@@ -240,13 +255,14 @@ fix_in_flight() {
 redispatch() {
   local n=$1 task=$2 t v
   t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
+  [ "$v" = gemini ] && gemini_held && { log "#$n gemini fix waits for the daily cloud time reset"; return 0; }
   if fix_in_flight "$n" "$PR_SHA"; then log "#$n $v fix run already started on ${PR_SHA:0:7}; not starting another"; return 0; fi
   builder_prompt "$t" "$v" "Task: PR #$n on branch $PR_HEAD. $task Push to $PR_HEAD; do not open a new PR." |
     dispatch "$v" "$t" "#$n fix" >/dev/null && echo "$PR_SHA $(date +%s)" >"$DIR/runs/$NAME-pr$n.fix"
 }
 
 pickup() {
-  local t v blocked b started id
+  local t v blocked b started ready id
   [ "$TRACKER" = linear ] && [ -n "${LINEAR_TEAM:-}" ] || return 0
   linear 'query($k: String!) { issues(filter: {team: {key: {eq: $k}}, state: {type: {eq: "unstarted"}}, labels: {name: {in: ["gemini", "codex"]}}}, first: 20) { nodes { identifier description labels { nodes { name } } } } }' \
     "$(jq -nc --arg k "$LINEAR_TEAM" '{k: $k}')" |
@@ -258,14 +274,19 @@ pickup() {
       linear 'query($id: String!) { issue(id: $id) { state { type } } }' "{\"id\":\"$b\"}" |
         jq -e '.data.issue.state.type | IN("completed", "canceled")' >/dev/null || continue 2
     done
-    started=$(linear 'query($id: String!) { issue(id: $id) { team { states(filter: {type: {eq: "started"}}) { nodes { id position } } } } }' "{\"id\":\"$t\"}" |
-      jq -r '.data.issue.team.states.nodes | sort_by(.position)[0].id // empty')
+    [ "$v" = gemini ] && gemini_held && continue
+    read -r started ready <<<"$(linear 'query($id: String!) { issue(id: $id) { state { id } team { states(filter: {type: {eq: "started"}}) { nodes { id position } } } } }' "{\"id\":\"$t\"}" |
+      jq -r '.data.issue | "\(.team.states.nodes | sort_by(.position)[0].id // "") \(.state.id)"')"
     [ -n "$started" ] && linear 'mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }' \
       "{\"id\":\"$t\",\"s\":\"$started\"}" | jq -e .data.issueUpdate.success >/dev/null || { log "$t: cannot move to started"; continue; }
     if id=$(builder_prompt "$t" "$v" "Task: build this ticket. Branch $v/$(tr A-Z a-z <<<"$t") from origin/$INTEGRATION, push it, and open one PR into $INTEGRATION." |
       dispatch "$v" "$t" build); then
       b="The gate started a $v build, run $id."
       echo "$(date +%s) $id" >"$DIR/runs/$NAME-build-$t"
+    elif [ "$v" = gemini ] && gemini_held; then
+      linear 'mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }' \
+        "{\"id\":\"$t\",\"s\":\"$ready\"}" >/dev/null || log "$t: cannot move back to ready"
+      b="Gemini's daily cloud machine time is used up. This stays in the queue; the gate starts it after the reset at midnight Pacific."
     else
       b="The gate could not start a $v build: $(tail -1 "$(ls -t "$DIR/runs/$NAME-$t-$v-"*.err 2>/dev/null | head -1)" 2>/dev/null | cut -c1-300) Move this back to the ready state to retry."
     fi
