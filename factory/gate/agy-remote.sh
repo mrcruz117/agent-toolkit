@@ -4,6 +4,9 @@ set -euo pipefail
 AGY=${AGY:-$HOME/.local/bin/agy}
 MODEL=${GEMINI_MODEL:-gemini-4-neon-high}
 cd "$(dirname "$3")"
+# Antigravity sometimes answers "Project Not Found" for a project that exists; it clears within a minute.
+for try in 1 2 3; do
+set +e
 expect -f - "$AGY" "$(cat "$2")" "$3" "$1" "$MODEL" <<'EXP' >&2
 set agy [lindex $argv 0]
 set prompt [lindex $argv 1]
@@ -14,10 +17,15 @@ stty rows 50 columns 160 < $spawn_out(slave,name)
 set timeout 90
 expect {
   "trust this folder" { send "\r"; exp_continue }
-  "Project Not Found" { puts "project not found"; exit 1 }
+  "Project Not Found" { puts "project not found"; exit 3 }
   eof { puts "agy exited early"; exit 1 }
   timeout {}
 }
 exec kill [exp_pid]
 EXP
+rc=$?; set -e
+[ $rc = 3 ] && [ $try -lt 3 ] && { sleep 60; continue; }
+[ $rc = 0 ] || exit 1
+break
+done
 grep -oE 'Created conversation [0-9a-f-]+' "$3" | head -1 | cut -d' ' -f3 | grep . || { echo "no conversation id in $3" >&2; exit 1; }
