@@ -113,6 +113,20 @@ park_if_spent() {
   log "#$n parked after $rounds"
 }
 
+# The cloud stream drops after about 4 quiet minutes while the review keeps running.
+# Codex refuses a new message until that turn ends, so keep asking until it does.
+recover_answer() {
+  local id=$1 start=$2 err=$DIR/runs/$NAME-recover.err a
+  while [ $(( $(date +%s) - start )) -lt "$REVIEW_TIMEOUT" ]; do
+    a=$(printf '%s\n' "The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands." |
+      env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec resume --skip-git-repo-check --cloud --json "$id" - 2>"$err" |
+      jq -rs 'last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // ""')
+    [ -n "$a" ] && { printf '%s' "$a"; return; }
+    grep -q 'already has an active turn' "$err" || return
+    sleep 30
+  done
+}
+
 run_review() {
   local n=$1 sha=$2 ticket=$3 round=$4 start out answer verdict
   start=$(date +%s)
@@ -125,9 +139,7 @@ run_review() {
       "\($id)\n\($a)"')
   local id=${out%%$'\n'*}
   answer=${out:${#id}+1}
-  [ -z "$answer" ] && [ -n "$id" ] && answer=$(printf '%s\n' "The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands." |
-    env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec resume --skip-git-repo-check --cloud --json "$id" - |
-    jq -rs 'last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // ""')
+  [ -z "$answer" ] && [ -n "$id" ] && answer=$(recover_answer "$id" "$start")
   answer=${answer:-Codex ended without an answer.}
   refresh_token || return
   verdict=$(printf '%s\n' "$answer" | sed '/^[[:space:]]*$/d' | tail -1)
