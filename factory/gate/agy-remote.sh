@@ -28,4 +28,5 @@ rc=$?; set -e
 [ $rc = 0 ] || exit 1
 break
 done
+err=$(grep -m1 -oE 'SendUserMessage failed: .*' "$3") && { echo "Antigravity refused the run: ${err#SendUserMessage failed: }" >&2; exit 1; }
 grep -oE 'Created conversation [0-9a-f-]+' "$3" | head -1 | cut -d' ' -f3 | grep . || { echo "no conversation id in $3" >&2; exit 1; }

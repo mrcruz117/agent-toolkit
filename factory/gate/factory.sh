@@ -255,7 +255,7 @@ pickup() {
       b="The gate started a $v build, run $id."
       echo "$(date +%s) $id" >"$DIR/runs/$NAME-build-$t"
     else
-      b="The gate could not start a $v build; see its log. Move this back to the ready state to retry."
+      b="The gate could not start a $v build: $(tail -1 "$(ls -t "$DIR/runs/$NAME-$t-$v-"*.err 2>/dev/null | head -1)" 2>/dev/null | cut -c1-300) Move this back to the ready state to retry."
     fi
     linear 'mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }' \
       "$(jq -nc --arg i "$t" --arg b "$b" '{i: {issueId: $i, body: $b}}')" >/dev/null || log "$t: comment failed"
