@@ -16,9 +16,42 @@ Once, and again whenever a site signs it out: `node factory/usage/collect.mjs --
 chatgpt.com, antigravity.google.com and claude.ai in the window that opens, quit it. A site that is signed
 out shows up as a note under the table; the other vendors still fill in.
 
+claude.ai now blocks the automated profile with a bot check, so Claude rows come from your own Chrome:
+the desktop scheduled task "Factory: Claude usage via Chrome" (08:00) runs `daily.sh claude-plan` in a
+claude.ai tab, which saves `factory-usage-claude-<date>.json` to Downloads, then moves it into
+~/.factory/usage/claude-<date>.json (launchd jobs cannot read Downloads). `daily.sh` uses it for the Claude rows. No file: the post has Codex and Gemini only.
+The same file carries the account's weekly limit under `_limits.claude` (`weekly_pct`, `resets_at`), from
+`page/claude-limit.js`: claude.ai `GET /api/organizations/<org>/usage` `seven_day`, the call behind Settings → Usage
+(org from the `lastActiveOrg` cookie, else `/api/organizations`). Unverified in a browser; null when missing.
+
 Without that profile, an agent with Claude in Chrome can do the same: `--plan` prints each vendor's
 origin and expression for `javascript_tool`; save the three results as `{antigravity, codex, claude}` and
 pass `--results file.json`.
+
+### Claude rows from telemetry (preferred)
+
+Cloud sessions send their own OpenTelemetry events when their environment sets the `OTEL_*` variables
+(see `research-claude-usage.md`). `otel.mjs install` makes a token in `~/.factory/otel-token` (mode 600,
+never printed) and adds launchd job `com.factory.otel`: an OTLP/HTTP receiver on `127.0.0.1:4318`
+(JSON or protobuf, gzip ok) that needs `Authorization: Bearer <token>` and appends each log event to
+`~/.factory/usage/otel/<UTC date>.jsonl`. It keeps the attributes but not prompt text or `user.email`:
+from a `user_prompt` it keeps only the `Ticket:` line ids, other ticket ids and PR numbers. Metrics are accepted and dropped.
+
+collect.mjs reads these files first (`otel.mjs sessions` prints the same sums). Per `ccr.session.id`
+(else `session.id`): `api_request` tokens and `cost_usd` summed (deduped by `request_id`, since the exporter
+resends batches), steps = prompts, wall = first to last event, ticket from the `Ticket:` line, else a
+`factory.ticket` attribute, else any id in the prompts; URL `claude.ai/code/session_…`. A session belongs to
+repo `<name>` if its `factory.project` resource attribute is `<name>`, or, without one, if its ticket matches
+`USAGE_PREFIXES`; others are counted in a note. The Chrome file still fills titles and sessions telemetry
+lacks (noted), so it doubles as a cross-check; `--no-otel` skips telemetry. Nothing is kept while the Mac
+sleeps or the receiver is down: the exporter does not retry for long. Test: `node --test factory/usage/otel.test.mjs`.
+
+Setup: cloud VMs reach the receiver through Tailscale Funnel (`tailscale funnel --bg 4318`, free personal
+account, stable `https://<mac>.<tailnet>.ts.net`). Each project's cloud environment gets
+`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
+`OTEL_EXPORTER_OTLP_ENDPOINT=https://<mac>.<tailnet>.ts.net`, `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer <token>`,
+`OTEL_LOG_USER_PROMPTS=1`, `OTEL_RESOURCE_ATTRIBUTES=factory.project=<repo name>`, and the funnel host in its
+allowed domains. Anyone who can use the environment can read the token; it only lets them append usage lines.
 
 | | Source | Gives |
 |---|---|---|
@@ -36,13 +69,21 @@ Channels: game-exp `chan_01MfTavFD6FUL8w1HQjE1TeE`, test-proj `chan_0132kGPuKjWg
 ## Daily: `daily.sh`
 
 `daily.sh install` adds launchd job `com.factory.usage` (08:30). Each run, for every `~/.factory/<name>.env`
-with `USAGE_CHANNEL` (also `USAGE_PREFIXES`, `USAGE_DASHBOARD`), it runs `collect.mjs --show --json` over the
+with `USAGE_CHANNEL` (also `USAGE_PREFIXES`), it runs `collect.mjs --show --json` over the
 last 48h (Codex numbers lag about a day, so each run re-collects the day before), keeps the rows in
 `~/.factory/usage/<name>-<date>.json`, and comments on that repo's Linear issue `usage` (setup.sh creates it):
-a per-vendor summary for the last 24h, the dashboard link, and the rows as a ```json block. Windows overlap:
+the usage card as an image, then the rows as a ```json block folded under `+++ Raw data` … `+++`. Windows overlap:
 readers keep the newest copy of each run `id`. The usage dashboard reads these comments through the Linear
 connector; retro reads them too. A Chrome window shows for about a minute while it runs.
 `daily.sh <name>` runs one repo now. Logs: `~/.factory/usage/daily.{out,err}`.
+
+The card (`card.mjs <out.png> <repo-name>...`, dark, 372px wide at 2x, headless Chrome) is the same on every repo:
+a headline ("You're fine this week", or "<Vendor> runs out <Day>" when the linear pace over the vendor's own window
+passes 100% before its reset); per vendor, a bar of the weekly limit used (solid), projected at reset (faint) and how
+far into the window today is (tick); and "Where it went", each repo's share of each vendor's run seconds over the
+last 2 days, from every repo's `<name>-<date>.json`. Weekly limits: Codex `codex app-server` `account/rateLimits/read`
+`primary`; Gemini `agy usage --json` bucket `gemini-weekly`; Claude the Chrome file above. A limit it cannot read
+shows `?`, and the footer names what is missing or untimed. It keeps `~/.factory/usage/card-<date>.{html,png}`.
 
 Review rounds: `review rN` counts failed rounds since the PR was last parked, so a PR the coordinator
 unparks starts again at r1.

@@ -12,11 +12,11 @@ async ({ channel, since, until, prefixes = "[A-Z][A-Z0-9]+" }) => {
     }
     cur = j.next_cursor; pages++;
   } while (cur && pages < 50 && oldest > lo);
-  const out = {};
-  for (const [id, info] of sessions) {
+  const out = {}, queue = [...sessions];
+  const one = async ([id, info]) => {
     const s = (await get(`/v1/code/sessions/${id}`)).response_shape || {};
     const created = Date.parse(s.created_at);
-    if (created < lo || created > hi) continue;
+    if (created < lo || created > hi) return;
     const ev = []; let c = null, p = 0;
     do { const j = await get(`/v1/code/sessions/${id}/events` + (c ? "?cursor=" + encodeURIComponent(c) : "")); ev.push(...j.data); c = j.next_cursor; p++; } while (c && p < 200);
     const res = ev.filter(e => e.event_type === "result").map(e => e.payload);
@@ -33,6 +33,7 @@ async ({ channel, since, until, prefixes = "[A-Z][A-Z0-9]+" }) => {
       tickets: [...new Set([...count(new RegExp(`Ticket: ((?:${prefixes})-\\d+)`, "g")), ...count(new RegExp(`\\b((?:${prefixes})-\\d+)\\b`, "g"))])].slice(0, 3), prs: count(/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g).slice(0, 3),
       url: s.session_url || null,
     };
-  }
+  };
+  await Promise.all(Array.from({ length: 8 }, async () => { while (queue.length) await one(queue.shift()); }));
   return out;
 }

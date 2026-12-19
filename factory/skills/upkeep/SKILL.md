@@ -12,6 +12,9 @@ You run on a schedule. You keep the iteration loop fast and the codebase healthy
 - Fix the cause: slow test, missing cache, wasted step.
 - Flaky test → reproduce it, fix the cause. Can't fix it this run → ticket with the repro.
 
+## Product speed
+The repo has performance budgets or benchmarks → run them. Slower than last run → explain the number, then fix the cause or file a `health` ticket.
+
 ## Mechanical health
 Fix directly: lint, dead code, patch and minor dependency updates, stale branches from closed PRs.
 Major dependency updates → ticket.
@@ -23,4 +26,4 @@ Friction you hit (code that's hard to change, tangled, or untested, especially w
 Small, one concern each, through review like any other PR.
 
 ## Report
-Comment on the pinned `upkeep` issue: timings vs last run, what you fixed (PR links), tickets filed.
+Comment on the pinned `upkeep` issue: timings and benchmarks vs last run, what you fixed (PR links), tickets filed.

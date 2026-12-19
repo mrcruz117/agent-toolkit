@@ -104,6 +104,29 @@ review_prompt() {
     "Comments on this PR (oldest first):" "$comments"
 }
 
+park_if_spent() {
+  local n=$1 rounds
+  rounds=$(fail_rounds "$n") || return 1
+  [ "$rounds" -ge "$MAX_ROUNDS" ] || return 1
+  api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
+  comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label."
+  log "#$n parked after $rounds"
+}
+
+# The cloud stream drops after about 4 quiet minutes while the review keeps running.
+# Codex refuses a new message until that turn ends, so keep asking until it does.
+recover_answer() {
+  local id=$1 start=$2 err=$DIR/runs/$NAME-recover.err a
+  while [ $(( $(date +%s) - start )) -lt "$REVIEW_TIMEOUT" ]; do
+    a=$(printf '%s\n' "The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands." |
+      env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec resume --skip-git-repo-check --cloud --json "$id" - 2>"$err" |
+      jq -rs 'last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // ""')
+    [ -n "$a" ] && { printf '%s' "$a"; return; }
+    grep -q 'already has an active turn' "$err" || return
+    sleep 30
+  done
+}
+
 run_review() {
   local n=$1 sha=$2 ticket=$3 round=$4 start out answer verdict
   start=$(date +%s)
@@ -112,11 +135,13 @@ run_review() {
   out=$(review_prompt "$sha" "$ticket" "$n" | env -u GH_TOKEN timeout "$REVIEW_TIMEOUT" "$CODEX" exec --skip-git-repo-check --cloud --env "$CODEX_ENV" --json - |
     jq -rs '
       (first(.[] | select(.type == "thread.started") | .thread_id) // "") as $id |
-      (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "Codex ended without an answer.") as $a |
+      (last(.[] | select(.type == "item.completed" and .item.phase == "final_answer") | .item.text) // "") as $a |
       "\($id)\n\($a)"')
-  refresh_token || return
   local id=${out%%$'\n'*}
-  answer=${out#*$'\n'}
+  answer=${out:${#id}+1}
+  [ -z "$answer" ] && [ -n "$id" ] && answer=$(recover_answer "$id" "$start")
+  answer=${answer:-Codex ended without an answer.}
+  refresh_token || return
   verdict=$(printf '%s\n' "$answer" | sed '/^[[:space:]]*$/d' | tail -1)
   api "repos/$REPO/pulls/$n/reviews" -f event=COMMENT \
     -f body="**Codex review** (round $round, [session](https://chatgpt.com/local/$id), commit \`${sha:0:7}\`)
@@ -136,7 +161,7 @@ $answer" ;;
 builder_of() {
   [ "$TRACKER" = linear ] || return 1
   linear 'query($id: String!) { issue(id: $id) { labels { nodes { name } } } }' "{\"id\":\"$1\"}" |
-    jq -er '[.data.issue.labels.nodes[].name | select(. == "gemini")][0]'
+    jq -er '[.data.issue.labels.nodes[].name | select(. == "gemini" or . == "codex")][0]'
 }
 
 builder_prompt() {
@@ -183,7 +208,7 @@ dispatch() {
 
 stalled_fix() {
   local n=$1 sha=$2 stamp=$3 f=$DIR/runs/$NAME-pr$1.wait lim=${BUILDER_TIMEOUT:-3600} t v prev at stuck
-  case $PR_HEAD in gemini/*) ;; *) return 0 ;; esac
+  case $PR_HEAD in gemini/*|codex/*) ;; *) return 0 ;; esac
   t=$(ticket_of "$PR_BODY") && v=$(builder_of "$t") || return 0
   stuck=$(api "repos/$REPO/issues/$n/comments?since=$stamp&per_page=100" --paginate \
     --jq '.[] | select(.created_at >= "'"$stamp"'" and (.body | ltrimstr(" ") | startswith("STUCK:"))) | .html_url' | tail -1) || return 0
@@ -223,9 +248,9 @@ redispatch() {
 pickup() {
   local t v blocked b started id
   [ "$TRACKER" = linear ] && [ -n "${LINEAR_TEAM:-}" ] || return 0
-  linear 'query($k: String!) { issues(filter: {team: {key: {eq: $k}}, state: {type: {eq: "unstarted"}}, labels: {name: {eq: "gemini"}}}, first: 20) { nodes { identifier description labels { nodes { name } } } } }' \
+  linear 'query($k: String!) { issues(filter: {team: {key: {eq: $k}}, state: {type: {eq: "unstarted"}}, labels: {name: {in: ["gemini", "codex"]}}}, first: 20) { nodes { identifier description labels { nodes { name } } } } }' \
     "$(jq -nc --arg k "$LINEAR_TEAM" '{k: $k}')" |
-    jq -r '.data.issues.nodes[] | [.identifier, ([.labels.nodes[].name | select(. == "gemini")][0]),
+    jq -r '.data.issues.nodes[] | [.identifier, ([.labels.nodes[].name | select(. == "gemini" or . == "codex")][0]),
            ((.description // "") | (capture("Blocked by:(?<b>[^\n]*)").b // "") | [scan("[A-Z][A-Z0-9]*-[0-9]+")] | join(" "))] | @tsv' |
   while IFS=$'\t' read -r t v blocked; do
     [ -n "$t" ] || continue
@@ -296,7 +321,8 @@ handle_feature() {
   [ -n "$st" ] || return
   case $st in
     success) land "$n" "$sha"; return ;;
-    failure) stalled_fix "$n" "$sha" "$stamp"; return ;;
+    failure) [ "$desc" = FAIL ] && park_if_spent "$n" && return
+      stalled_fix "$n" "$sha" "$stamp"; return ;;
     error) case $desc in
         "Merge conflict") stalled_fix "$n" "$sha" "$stamp"; return ;;
         "Re-review requested") ;;
@@ -341,12 +367,8 @@ handle_feature() {
     return
   fi
   rm -f "$tries"
+  park_if_spent "$n" && return
   rounds=$(fail_rounds "$n") || return
-  if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
-    api "repos/$REPO/issues/$n/labels" -f "labels[]=parked" --silent
-    comment "$n" "**Codex review** stopped after $rounds failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label."
-    log "#$n parked after $rounds"; return
-  fi
   run_review "$n" "$sha" "$ticket" $((rounds + 1))
 }
 

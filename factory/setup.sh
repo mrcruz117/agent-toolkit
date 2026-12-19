@@ -24,7 +24,7 @@ STAMP="agentic-wf $(git -C "$FACTORY" rev-parse --short HEAD)"
 [ -z "$(git -C "$FACTORY" status --porcelain -- .)" ] || STAMP="$STAMP-dirty"
 SKILLS=$(cd "$FACTORY/skills" && ls -d -- */ | tr -d / | grep -vx cos)
 MANAGED=(.claude/skills .agents/skills AGENTS.md CLAUDE.md .github/pull_request_template.md)
-LABELS=(spec bug question health needs-human claude gemini)
+LABELS=(spec bug question health needs-human claude gemini codex)
 TMP=$(mktemp -d)
 trap 'rc=$?; rm -rf "$TMP"; git -C "$CHECKOUT" worktree prune; exit $rc' EXIT
 FAILED=0
@@ -270,3 +270,4 @@ echo "setup: clean"
 [ $CHECK_ONLY = 1 ] && exit 0
 echo "coordinator: the claude.ai plugin Cos serves every project. After changing skills/cos/SKILL.md,"
 echo "  replace its skills/cos/SKILL.md (Plugins > Cos > Files > Edit) with $FACTORY/skills/cos/SKILL.md"
+echo "  Cos also carries skills/catchup/SKILL.md, a copy of $(dirname "$FACTORY")/skills/catchup/SKILL.md."

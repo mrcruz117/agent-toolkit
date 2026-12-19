@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessions as otelSessions } from "./otel.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIR = process.env.FACTORY_DIR || join(homedir(), ".factory");
@@ -12,14 +13,14 @@ const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/M
 const ORIGINS = { antigravity: "https://antigravity.google.com/remote", codex: "https://chatgpt.com/codex", claude: "https://claude.ai/code" };
 
 const USAGE = `usage: collect.mjs <name> [--since ISO] [--until ISO] [--channel chan_...] [--prefixes 'TES|TRI'] [--json] [--show]
-         [--plan | --results file.json]
+         [--plan | --results file.json] [--claude file.json] [--no-otel]
        collect.mjs --login`;
 
 const argv = process.argv.slice(2), opt = {}, pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (!a.startsWith("--")) pos.push(a);
-  else if (["--json", "--show", "--login", "--plan"].includes(a)) opt[a.slice(2)] = true;
+  else if (["--json", "--show", "--login", "--plan", "--no-otel"].includes(a)) opt[a.slice(2)] = true;
   else opt[a.slice(2)] = argv[++i];
 }
 const page = name => readFileSync(join(HERE, "page", name + ".js"), "utf8").trim();
@@ -98,7 +99,10 @@ async function browser() {
     else if (m.method) for (const w of [...waiters]) if (w.method === m.method && w.sessionId === m.sessionId) { waiters.splice(waiters.indexOf(w), 1); w.ok(m.params); }
   };
   const send = (method, params = {}, sessionId) => new Promise((ok, bad) => { const id = ++seq; pending.set(id, [ok, bad]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
-  const once = (method, sessionId, ms = 45000) => new Promise((ok, bad) => { const w = { method, sessionId, ok }; waiters.push(w); setTimeout(() => bad(new Error(method + " timeout")), ms); });
+  const once = (method, sessionId, ms = 45000) => new Promise((ok, bad) => {
+    const t = setTimeout(() => bad(new Error(method + " timeout")), ms);
+    waiters.push({ method, sessionId, ok: v => { clearTimeout(t); ok(v); } });
+  });
   return {
     async eval(url, fn, arg) {
       const { targetId } = await send("Target.createTarget", { url: "about:blank" });
@@ -131,8 +135,14 @@ async function main() {
   if (opt.channel) args.claude = { channel: opt.channel, since: since.toISOString(), until: until.toISOString(), prefixes: opt.prefixes };
   if (opt.plan) { console.log(JSON.stringify(Object.fromEntries(Object.entries(args).map(([v, a]) => [v, { origin: ORIGINS[v], expression: `(${page(v)})(${JSON.stringify(a)})` }])), null, 1)); return; }
   const got = {};
+  if (opt.claude) { got.claude = JSON.parse(readFileSync(opt.claude, "utf8")); delete args.claude; }
+  // Claude: telemetry from ~/.factory/usage/otel first; the Chrome file (or page) fills sessions it lacks and titles
+  const tel = opt["no-otel"] ? { sessions: {} } : otelSessions({ since, until, prefixes: opt.prefixes, project: NAME });
+  const nTel = Object.keys(tel.sessions).length;
+  if (nTel) delete args.claude;
+  if (tel.unmatched) notes.push(`claude telemetry: ${tel.unmatched} sessions with no factory.project or ticket for ${NAME}`);
   if (opt.results) Object.assign(got, JSON.parse(readFileSync(opt.results, "utf8")));
-  else {
+  else if (Object.keys(args).length) {
     const b = await browser();
     try {
       for (const [v, a] of Object.entries(args)) {
@@ -140,7 +150,11 @@ async function main() {
       }
     } finally { await b.close(); }
   }
-  const ag = got.antigravity || {}, cu = got.codex || {}, cl = got.claude || {};
+  const ag = got.antigravity || {}, cu = got.codex || {}, chromeCl = got.claude || {};
+  const cl = { ...chromeCl };
+  for (const [id, s] of Object.entries(tel.sessions)) cl[id] = { ...s, title: chromeCl[id]?.title || s.title, url: s.url || chromeCl[id]?.url };
+  const chromeOnly = nTel ? Object.keys(chromeCl).filter(id => !tel.sessions[id] && inWin(new Date(chromeCl[id].created))).length : 0;
+  if (chromeOnly) notes.push(`claude: ${chromeOnly} sessions from the Chrome file only (no telemetry)`);
   const rows = [];
   const prOf = Object.fromEntries(runs.filter(r => r.pr && r.ticket).map(r => [r.ticket, r.pr]));
   for (const r of runs) r.pr ||= prOf[r.ticket] || "";

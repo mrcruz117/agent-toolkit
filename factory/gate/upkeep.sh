@@ -45,7 +45,7 @@ read -r TEAM TICKET <<<"$(linear 'query($k: String!) { teams(filter: {key: {eq: 
 [ -n "$TEAM" ] || { echo "no Linear team $LINEAR_TEAM" >&2; exit 1; }
 if [ "$TICKET" = - ]; then
   TICKET=$(linear 'mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { identifier } } }' \
-    "$(jq -nc --arg t "$TEAM" '{i: {teamId: $t, title: "upkeep", description: "Daily upkeep reports, one comment per run."}}')" | jq -r .issueCreate.issue.identifier)
+    "$(jq -nc --arg t "$TEAM" '{i: {teamId: $t, title: "upkeep", description: "Daily upkeep. Covers both the report from each scheduled upkeep run (one comment per run) and the small PRs that run opens.\n\nIn scope for upkeep PRs, one concern each: fixing review findings on open upkeep PRs; speed-ups that keep behaviour the same; lint and type fixes; fixing failing or flaky tests; removing dead code. The upkeep skill in .agents/skills/upkeep/SKILL.md defines the work. New features and design changes are out of scope."}}')" | jq -r .issueCreate.issue.identifier)
 fi
 
 PROMPT="First: for each open PR in this repo whose body has 'Ticket: $TICKET' and whose latest Codex review says VERDICT: FAIL, fix the findings and push to that PR. Then run the upkeep skill in .agents/skills/upkeep/SKILL.md for this repo ($REPO). PRs: small, one concern each, base branch ${INTEGRATION:-dev}, and the body must include the line 'Ticket: $TICKET'. Report: one comment for this run on Linear issue $TICKET; if you cannot reach Linear, comment on the pinned GitHub issue titled 'upkeep' in this repo (create and pin it if missing). Work unattended; do not wait for replies."

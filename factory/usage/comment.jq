@@ -1,21 +1,15 @@
-def secs: if . == null then "" elif . >= 3600 then "\(. / 3600 * 10 | floor / 10)h" else "\(. / 60 | round)m" end;
-def k: if . == null or . == 0 then "" elif . >= 1000000 then "\(. / 100000 | round / 10)M" else "\(. / 1000 | round)k" end;
 def costn: if type == "string" then (ltrimstr("$") | split(" ")[0] | tonumber? // null) else . end;
-(.until | fromdateiso8601? // (.[0:19] + "Z" | fromdateiso8601)) as $end
-| [.rows[] | . + {cost: (.cost | costn)}] as $rows
-| [$rows[] | select((.at[0:19] + "Z" | fromdateiso8601) > $end - 86400)] as $day
+def slim: {at, vendor, role, ticket, pr, id, seconds, in, out, cached, steps, cost, url, result: ((.result // "") | tostring | .[0:80])} | with_entries(select(.value != null and .value != ""));
+# Linear rejects comments past about 64 KB, so keep the newest rows that fit.
+. as $doc | [.rows[] | . + {cost: (.cost | costn)} | slim] | sort_by(.at) | reverse as $all
+| ($all | tojson | length) as $size
+| (if $size > 60000 then ($all | length) * 60000 / $size * 0.95 | floor else ($all | length) end) as $n
 | [
-    "**Usage: \(.name)**, 24h to \(.until[0:16])Z",
-    "",
-    "| vendor | runs | wall | tokens out | cost eq |",
-    "|---|---|---|---|---|",
-    ($day | group_by(.vendor)[] | "| \(.[0].vendor) | \(length) | \(map(.seconds // 0) | add | secs) | \(map(.out // 0) | add | k) | \(map(.cost // 0) | add | if . > 0 then "$\(. * 100 | round / 100)" else "" end) |"),
-    "",
-    (if $dash != "" then "Dashboard: \($dash)" else empty end),
-    (if (.notes | length) > 0 then "Notes: " + (.notes | join("; ")) else empty end),
-    "",
-    "Rows for the last 48h (the dashboard keeps the newest copy of each run):",
+    (if $img != "" then "![usage](\($img))", "" else empty end),
+    (if $n < ($all | length) then "Raw data trimmed to the newest \($n) of \($all | length) runs to fit Linear's comment limit.", "" else empty end),
+    "+++ Raw data",
     "```json",
-    ({name, since, until, rows: [$rows[] | {at, vendor, role, ticket, pr, id, seconds, in, out, cached, steps, cost, url, result: ((.result // "") | tostring | .[0:80])} | with_entries(select(.value != null and .value != ""))]} | tojson),
-    "```"
+    ($doc | {name, since, until} + {rows: $all[0:$n]} | tojson),
+    "```",
+    "+++"
   ] | join("\n")

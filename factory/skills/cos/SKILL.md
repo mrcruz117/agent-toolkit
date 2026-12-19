@@ -24,8 +24,9 @@ No notes. State = tracker, PRs, branches, threads. Rebuild on every wake.
 Queue empty → `health` tickets, one at a time.
 
 ## Delegate
-- Pick the builder by fit: gemini for mechanical or wide work (sweeps, renames, tests, docs); claude for design-heavy or unclear work.
-- Builder gemini → no thread. Move the ticket to Todo; the gate starts the run, posts its id on the ticket, and re-runs it on FAIL or conflict.
+- Builder: gemini by default; claude for unclear or design-heavy work. Unsure → your judgment.
+- Builder codex only when the user asks for it on that ticket. Never pick it yourself.
+- Builder gemini or codex → no thread; move the ticket to Todo. The gate runs it.
 - Pick: ready tickets, blockers closed, lowest number first.
 - One unit first, then fan out.
 - Brief: first line "/<skill> read the <skill> skill directly before anything else if you cant load it", then ticket link, done-when.
@@ -36,6 +37,7 @@ Queue empty → `health` tickets, one at a time.
 2. No activity past expected time → replace. Retry by cause, max 2, then tell me.
 3. PR findings out of scope → tickets.
 4. PR `parked` → resolve it. Product calls → me.
+   Re-review a PR without a new commit → add the label `rereview`.
 5. Merged → archive thread.
 6. Start unblocked tickets.
 7. Feature verified → open a PR from the integration branch to the default branch; the gate merges it.
@@ -88,7 +90,7 @@ Slice the spec into tracer bullets:
 
 ```
 Spec: #<n>
-Builder: claude | gemini   (also as label)
+Builder: claude | gemini | codex   (also as label)
 Blocked by: #<n>, … | none
 
 ## Current behavior
