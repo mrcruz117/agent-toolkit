@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Archive the Codex and Gemini sessions the gate started, once their PR is merged or closed.
+# Archive the Codex and Gemini sessions the gate started, once their PR is merged or closed,
+# and upkeep sessions once they are a day old.
 # Both CLIs only archive from their session lists, so this drives those screens in a hidden tmux.
 # Restore: Codex, open the session and press U. Antigravity, its archived list.
 set -uo pipefail
@@ -79,6 +80,15 @@ sessions() {
     }' "$1"
 }
 
+upkeep_sessions() {
+  local f id
+  find "$DIR/upkeep" -name "$1-2*.log" -mmin +1440 | sort | while read -r f; do
+    grep -q resource_exhausted "$f" && continue
+    id=$(grep -oE -m1 'Created conversation [0-9a-f-]+' "$f" | cut -d' ' -f3)
+    [ -n "$id" ] && echo "gemini $id $(basename "$f" .log) upkeep"
+  done
+}
+
 trap '$T kill-server 2>/dev/null' EXIT
 for f in "$DIR"/factory-*.log; do
   [ -e "$STOP" ] && exit 1
@@ -86,11 +96,11 @@ for f in "$DIR"/factory-*.log; do
   [ -f "$DIR/$name.env" ] || continue
   CODEX=codex
   eval "$(grep -E '^(REPO|CODEX)=' "$DIR/$name.env")"
-  list=$(sessions "$f")
+  list=$(sessions "$f"; upkeep_sessions "$name")
   open_prs=$(timeout 60 gh api "repos/$REPO/pulls?state=open&per_page=100" --paginate --jq '.[].number') ||
     { log "$name: cannot list PRs"; continue; }
   while read -r v id l pr <&3; do
-    case $pr in ""|*[!0-9]*) continue ;; esac
+    case $pr in upkeep) ;; ""|*[!0-9]*) continue ;; esac
     grep -qx "$pr" <<<"$open_prs" && continue
     grep -qF "$id" "$DONE" && continue
     [ -n "$DRY" ] && { echo "$name #$pr $v $id $l"; continue; }
