@@ -500,7 +500,7 @@ upkeep_report_check() {
   local started=$DIR/upkeep/$NAME.started checked=$DIR/upkeep/$NAME.checked t iso r team label
   [ "${TRACKER:-}" = linear ] && [ -n "${LINEAR_TEAM:-}" ] && [ -f "$started" ] || return 0
   t=$(cat "$started")
-  [ "$(cat "$checked" 2>/dev/null)" != "$t" ] && [ $(( $(date +%s) - t )) -gt "${UPKEEP_REPORT_WAIT:-7200}" ] || return 0
+  [ "$(cat "$checked" 2>/dev/null)" != "$t" ] && [ $(( $(date +%s) - t )) -gt "${UPKEEP_REPORT_WAIT:-14400}" ] || return 0
   iso=$(date -u -r "$t" +%FT%TZ)
   r=$(linear 'query($k: String!, $s: DateTimeOrDuration!) { teams(filter: {key: {eq: $k}}) { nodes { id labels(filter: {name: {eq: "health"}}) { nodes { id } } issues(filter: {title: {eq: "upkeep"}}) { nodes { comments(filter: {createdAt: {gt: $s}}) { nodes { id } } } } } } }' \
     "$(jq -nc --arg k "$LINEAR_TEAM" --arg s "$iso" '{k: $k, s: $s}')" |
