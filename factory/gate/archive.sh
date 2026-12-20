@@ -35,7 +35,11 @@ codex_archive() {
   $T send-keys -t ui 2
   for i in $(seq 50); do screen | grep -q 'Archive task' || break; sleep 0.2; done
   sleep 1
-  codex_state "$1" || return 2
+  for i in 1 2 3; do
+    codex_state "$1"
+    case $? in 0) return 0 ;; 1) return 2 ;; esac
+  done
+  return 1
 }
 
 agy_rename() {
