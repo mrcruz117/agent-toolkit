@@ -11,8 +11,17 @@ mkdir -p "$work"
 cp "$2" "$work/prompt"
 cat > "$work/run.sh" <<EOF
 cd "$work" || exit 1
+kids() { local c; for c in \$(pgrep -P "\$1"); do echo "\$c"; kids "\$c"; done; }
+# A run can hang on something it opened, like a game window, so the limit stops everything under it.
+{ sleep ${GEMINI_LOCAL_LIMIT:-3600}
+  touch "$work/capped"
+  all=\$(for p in \$(pgrep -P \$\$ -f -- "$AGY"); do echo "\$p"; kids "\$p"; done)
+  kill \$all; sleep 10; kill -9 \$all; } >/dev/null 2>&1 &
+limit=\$!
 { gh repo clone "$1" repo -- --quiet && cd repo &&
-  "$AGY" -p "\$(cat ../prompt)" --dangerously-skip-permissions; echo "exit \$?"; } > "$3" 2>&1
+  "$AGY" -p "\$(cat ../prompt)" --dangerously-skip-permissions --log-file "$work/agy.log"; echo "exit \$?"; } > "$3" 2>&1
+if [ -e "$work/capped" ]; then echo "stopped at the time limit" >> "$3"; wait \$limit
+else kill \$(kids \$limit) \$limit 2>/dev/null; fi
 cd "$work" && rm -rf repo
 EOF
 env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" TERM=xterm-256color LANG=en_US.UTF-8 \
