@@ -37,7 +37,7 @@ age() { echo $(( $(date +%s) - $(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$1" +%s) )); 
 merge() {
   local n=$1 sha=$2 method=$3
   if api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method="$method" -f sha="$sha" --silent; then
-    log "#$n merged ($method) ${sha:0:7}"; return 0
+    log "#$n merged ($method) ${sha:0:7}"; touch "$DIR/archive-due"; return 0
   fi
   log "#$n merge failed ${sha:0:7}"; return 1
 }
@@ -524,6 +524,15 @@ gemini_waiting() {
   "$FACTORY/gate/gemini-waiting.sh" "$NAME" >/dev/null 2>&1
 }
 
+# After a merge, and hourly for PRs closed by hand. One worker serves every repo.
+archive_sessions() {
+  [ ! -e "$DIR/archive-stopped" ] || return 0
+  [ -e "$DIR/archive-due" ] || [ -z "$(find "$DIR/archive-last" -mmin -60 2>/dev/null)" ] || return 0
+  env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" TERM=xterm-256color LANG=en_US.UTF-8 \
+    "${TMUX_BIN:-/opt/homebrew/bin/tmux}" -L factory-archive new-session -d -s archive "bash '$FACTORY/gate/archive.sh'" 2>/dev/null || return 0
+  rm -f "$DIR/archive-due"; touch "$DIR/archive-last"
+}
+
 main() {
   [ $# -eq 1 ] || { echo "usage: factory.sh <repo-name>" >&2; exit 2; }
   NAME=$1
@@ -585,6 +594,7 @@ main() {
     esac
   done
   gemini_waiting
+  archive_sessions
 }
 
 main "$@"; exit

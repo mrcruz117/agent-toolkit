@@ -21,6 +21,11 @@ expect {
   eof { puts "agy exited early"; exit 1 }
   timeout {}
 }
+# The run's log name as its title is how archive.sh finds the session later.
+send "/rename [file rootname [file tail [lindex $argv 2]]]"
+sleep 1
+send "\r"
+expect -timeout 10 "renamed to"
 exec kill [exp_pid]
 EXP
 rc=$?; set -e
