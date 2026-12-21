@@ -81,9 +81,8 @@ Everything the shell gate writes that it, other tools or people read later stays
 - `factory/usage/*.mjs` → TypeScript. `page/*.js` stay JS: they are pasted into browser tabs.
 
 ## Status (2026-12-21)
-- Steps 1–4 done. Step 6 tooling done (`release.sh`, `install.sh <name> --go`, rollback `install.sh <name>` restores the saved shell plist).
-- setup-lab runs the Go gate (release `20261220-225229-042f4b3`). Watchdog job installed (`~/.factory/gate-watchdog`).
-- Step 7 on setup-lab: TES-71 went end to end on the Go gate (local Gemini build → PR #95 → Codex PASS → squash merge), then promotion #96 (verified via spec → merge → dev fast-forward). No fix round was needed.
-- Shadow (step 5) keeps running for ventures and triage: `~/.factory/shadow/gate --dry-run <name>` every 20 s into `~/.factory/shadow/<name>.txt`, compared against `factory-<name>.log`.
-- Review items fixed. Left as is: review seconds measured before posting (about a second off); the rerun's STUCK check trims all leading spaces (new check, no shell counterpart).
-- Next: switch ventures, then triage, with the user's yes, each between passes.
+- Steps 1–7 done. All three projects (setup-lab, ventures, triage) run the Go gate, release `20261220-230844-0208eb1`, since 04:10Z. Watchdog job installed. Shadow loop stopped.
+- Rollback per project: `~/agentic-wf/factory/gate/install.sh <name>` restores the saved shell plist (`~/.factory/com.factory.<name>.plist.shell`); factory.sh must keep working until step 8.
+- Run live on Go so far: local Gemini build, PASS review and squash merge, promotion. First live runs still to watch: FAIL then fix redispatch, parking, stalled fix, remote Gemini dispatch and hold, review recovery, upkeep move/copy/rotate and report check.
+- Known, left as is: review seconds measured before posting; rerun STUCK check trims all leading spaces; build-watch note keeps retrying when Linear returns a GraphQL error (shell cleared the build file).
+- Step 8: delete the shell gate after a week clean (around 2026-12-28).
