@@ -101,7 +101,7 @@ func (w *World) builderPrompt(ticket, builder, task string) string {
 	if !ok {
 		return ""
 	}
-	sbody := ""
+	sbody := "none"
 	if spec := refAfter(w.c.Tracker, "spec:", tbody); spec != "" {
 		sbody, _ = w.issueText(spec)
 	}

@@ -376,6 +376,16 @@ func (l liveBuild) LocalStuck() bool {
 	return false
 }
 
+func (l liveBuild) Started() bool {
+	var out struct {
+		Issue *struct{ State struct{ Type string } }
+	}
+	if l.w.lin.Query(`query($id: String!) { issue(id: $id) { state { type } } }`, map[string]any{"id": l.b.Ticket}, &out) != nil || out.Issue == nil {
+		return false
+	}
+	return out.Issue.State.Type == "started"
+}
+
 func (l liveBuild) Prompt(v string) string {
 	return l.w.builderPrompt(l.b.Ticket, v, pickupTask(l.w.c, Candidate{Ticket: l.b.Ticket, Builder: v}))
 }

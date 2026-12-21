@@ -103,6 +103,7 @@ type BuildFacts interface {
 	BranchPushed() bool
 	Held() bool
 	LocalStuck() bool
+	Started() bool
 	Prompt(builder string) string
 }
 
@@ -137,7 +138,7 @@ func decideBuildWatch(c Config, now time.Time, b BuildRecord, heads []string, f 
 		return []Action{note}
 	}
 	v, ok := f.Builder()
-	if !ok || f.BranchPushed() || v == "gemini" && f.Held() || f.LocalStuck() {
+	if !ok || f.BranchPushed() || v == "gemini" && f.Held() || f.LocalStuck() || !f.Started() {
 		return []Action{note}
 	}
 	return []Action{Try{

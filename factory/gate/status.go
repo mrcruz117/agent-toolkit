@@ -117,7 +117,7 @@ func showStatus(w *World) error {
 
 func heartbeatPath(dir, name string) string { return filepath.Join(dir, "heartbeat-"+name) }
 
-func watchdogCauses(now time.Time, beat, lock time.Time, hasBeat, hasLock bool) [][2]string {
+func watchdogCauses(now time.Time, beat time.Time, hasBeat bool) [][2]string {
 	var out [][2]string
 	if !hasBeat || now.Sub(beat) > 5*time.Minute {
 		detail := "No gate launch has been recorded."
@@ -125,9 +125,6 @@ func watchdogCauses(now time.Time, beat, lock time.Time, hasBeat, hasLock bool) 
 			detail = fmt.Sprintf("The last gate launch was %s. Check the launchd job.", ago(now, beat))
 		}
 		out = append(out, [2]string{"the gate has not run for over 5 minutes", detail})
-	}
-	if hasLock && now.Sub(lock) > 3*time.Hour {
-		out = append(out, [2]string{"one gate pass has run for over 3 hours", fmt.Sprintf("The lock was taken %s.", ago(now, lock))})
 	}
 	return out
 }
@@ -157,20 +154,21 @@ func watchdog(dir string) {
 			continue
 		}
 		now := time.Now()
-		var beat, lock time.Time
+		var beat time.Time
 		bs, berr := os.Stat(heartbeatPath(dir, name))
 		if berr == nil {
 			beat = bs.ModTime()
 		}
-		ls, lerr := os.Stat(filepath.Join(dir, "factory-"+name+".lock"))
-		if lerr == nil {
-			lock = ls.ModTime()
-		}
 		path := filepath.Join(dir, "alerts-watchdog-"+name+".json")
 		prev, _ := os.ReadFile(path)
 		a := newAlerts(prev)
-		for _, cs := range watchdogCauses(now, beat, lock, berr == nil, lerr == nil) {
+		for _, cs := range watchdogCauses(now, beat, berr == nil) {
 			a.surprise(cs[0], cs[1])
+		}
+		due := a.due(now)
+		if len(due) == 0 {
+			a.save(path)
+			continue
 		}
 		lin := newLinear("https://api.linear.app/graphql", c.LinearKey)
 		var gh *GitHub
@@ -178,7 +176,7 @@ func watchdog(dir string) {
 		if ts.refresh() == nil {
 			gh = newGitHub(githubAPI, func() string { return ts.tok })
 		}
-		for _, d := range a.due(now) {
+		for _, d := range due {
 			if postAlert(c, lin, gh, d[0], d[1]) {
 				a.sent(d[0], now)
 			}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -72,9 +73,10 @@ func run() int {
 	lg := logger{filepath.Join(dir, "factory-"+name+".log"), time.Now}
 	c, err := loadConfig(dir, factoryDir(), name)
 	if err != nil {
-		if c.Name == "" && err.Error() != "" {
-			fmt.Fprintln(os.Stderr, err)
+		if strings.HasPrefix(err.Error(), "unknown tracker ") && !dry && !status {
+			lg.line(err.Error())
 		}
+		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	if status {
@@ -95,18 +97,23 @@ func run() int {
 	if !dry {
 		writeFile(heartbeatPath(dir, name), fmt.Sprintf("%d\n", time.Now().Unix()))
 	}
+	hung := ""
 	if dry {
 		logf = func(s string) { record = append(record, "log "+s) }
 	} else {
-		l, ok := takeLock(filepath.Join(dir, "factory-"+name+".lock"), time.Now(), logf)
+		l, ok, h := takeLock(filepath.Join(dir, "factory-"+name+".lock"), time.Now(), logf)
 		if !ok {
 			return 0
 		}
 		defer l.release()
+		hung = h
 	}
 	alertsPath := filepath.Join(dir, "alerts-"+name+".json")
 	prev, _ := os.ReadFile(alertsPath)
 	alerts := newAlerts(prev)
+	if hung != "" {
+		alerts.surprise("a gate pass ran for over 90 minutes", fmt.Sprintf("Process %s still held the lock, so a new pass took over. Check what it is stuck on.", hung))
+	}
 	ts := &tokenSource{c: c}
 	refresh := func() bool {
 		if err := ts.refresh(); err != nil {

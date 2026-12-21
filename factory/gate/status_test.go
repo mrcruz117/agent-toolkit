@@ -33,14 +33,14 @@ Open PRs:
 }
 
 func TestWatchdogCauses(t *testing.T) {
-	if c := watchdogCauses(now, now.Add(-5*time.Minute), now.Add(-3*time.Hour), true, true); len(c) != 0 {
+	if c := watchdogCauses(now, now.Add(-5*time.Minute), true); len(c) != 0 {
 		t.Errorf("healthy: %v", c)
 	}
-	c := watchdogCauses(now, now.Add(-6*time.Minute), now.Add(-181*time.Minute), true, true)
-	if len(c) != 2 || c[0][1] != "The last gate launch was 6m ago. Check the launchd job." {
-		t.Errorf("both: %v", c)
+	c := watchdogCauses(now, now.Add(-6*time.Minute), true)
+	if len(c) != 1 || c[0][1] != "The last gate launch was 6m ago. Check the launchd job." {
+		t.Errorf("late: %v", c)
 	}
-	if c := watchdogCauses(now, time.Time{}, time.Time{}, false, false); len(c) != 1 || c[0][1] != "No gate launch has been recorded." {
+	if c := watchdogCauses(now, time.Time{}, false); len(c) != 1 || c[0][1] != "No gate launch has been recorded." {
 		t.Errorf("never: %v", c)
 	}
 }

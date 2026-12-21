@@ -18,9 +18,17 @@ type httpError struct {
 }
 
 func (e *httpError) Error() string {
-	var m struct{ Message string }
-	if json.Unmarshal([]byte(e.Body), &m) == nil && m.Message != "" {
-		return fmt.Sprintf("gh: %s (HTTP %d)", m.Message, e.Status)
+	var m struct {
+		Message string
+		Errors  []struct{ Message string }
+	}
+	if json.Unmarshal([]byte(e.Body), &m) == nil {
+		if m.Message == "" && len(m.Errors) > 0 {
+			m.Message = m.Errors[0].Message
+		}
+		if m.Message != "" {
+			return fmt.Sprintf("gh: %s (HTTP %d)", m.Message, e.Status)
+		}
 	}
 	return fmt.Sprintf("gh: %s (HTTP %d)", e.Body, e.Status)
 }
