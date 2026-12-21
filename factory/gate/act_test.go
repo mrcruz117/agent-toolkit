@@ -1,0 +1,161 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeAPI struct {
+	calls []string
+	reply func(method, path, body string) (int, string)
+}
+
+func (f *fakeAPI) server(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body := string(b)
+		if r.URL.Path == "/graphql" && r.Header.Get("Authorization") == "lk" {
+			var q struct{ Variables map[string]any }
+			json.Unmarshal(b, &q)
+			v, _ := json.Marshal(q.Variables)
+			body = string(v)
+		}
+		f.calls = append(f.calls, r.Method+" "+r.URL.RequestURI()+" "+body)
+		code, out := 200, "{}"
+		if f.reply != nil {
+			code, out = f.reply(r.Method, r.URL.Path, body)
+		}
+		w.WriteHeader(code)
+		w.Write([]byte(out))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func testRunner(t *testing.T, f *fakeAPI) (*Runner, []string) {
+	srv := f.server(t)
+	c := cfg
+	c.Dir = t.TempDir()
+	var logs []string
+	w := &World{c: c, gh: newGitHub(srv.URL, func() string { return "t" }), lin: newLinear(srv.URL+"/graphql", "lk"), now: func() time.Time { return now }}
+	r := &Runner{w: w, log: func(s string) { logs = append(logs, s) }, vendor: Vendors{w}}
+	t.Cleanup(func() { _ = logs })
+	return r, logs
+}
+
+func TestRunnerGitHub(t *testing.T) {
+	f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+		if strings.HasSuffix(p, "/update-branch") {
+			return 422, `{"message":"expected head sha didn’t match current head ref."}`
+		}
+		if strings.HasSuffix(p, "/pulls/7") {
+			return 200, `{"mergeable":true}`
+		}
+		return 200, "{}"
+	}}
+	r, _ := testRunner(t, f)
+	var logs []string
+	r.log = func(s string) { logs = append(logs, s) }
+	r.run([]Action{
+		SetStatus{sha, "error", "Merge conflict"},
+		Comment{7, "hi"},
+		AddLabel{7, "parked"},
+		RemoveLabel{7, "rereview"},
+		decideFeature(cfg, now, feat, with(ready(), func(f *fakePR) { f.behind = 1 }))[0],
+	})
+	want := []string{
+		`POST /repos/own/lab/statuses/` + sha + ` {"context":"codex-review","description":"Merge conflict","state":"error"}`,
+		`POST /repos/own/lab/issues/7/comments {"body":"hi"}`,
+		`POST /repos/own/lab/issues/7/labels {"labels":["parked"]}`,
+		`DELETE /repos/own/lab/issues/7/labels/rereview `,
+		`PUT /repos/own/lab/pulls/7/update-branch {"expected_head_sha":"` + sha + `"}`,
+		`GET /repos/own/lab/pulls/7 `,
+	}
+	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("calls:\n%s", strings.Join(f.calls, "\n"))
+	}
+	if len(logs) != 1 || logs[0] != "#7 update from dev failed (1): gh: expected head sha didn’t match current head ref. (HTTP 422)" {
+		t.Errorf("logs %q", logs)
+	}
+	if b, _ := os.ReadFile(r.w.c.triesFile(7)); string(b) != sha+" 1\n" {
+		t.Errorf("tries %q", b)
+	}
+}
+
+func TestRunnerVarsAndStop(t *testing.T) {
+	f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+		if strings.Contains(b, `"title":"flaky"`) {
+			return 200, `{"data":{"issueCreate":{"issue":{"identifier":"TES-9","url":"https://linear/TES-9"}}}}`
+		}
+		if strings.Contains(b, `"body":"r2`) {
+			return 200, `{"errors":[{"message":"down"}]}`
+		}
+		return 200, `{"data":{"commentCreate":{"success":true}}}`
+	}}
+	r, _ := testRunner(t, f)
+	var logs []string
+	r.log = func(s string) { logs = append(logs, s) }
+	c := r.w.c
+	c.LinearTeam = "TES"
+	team := &LinearTeam{"T", "L", "U"}
+	u := &Issue{N: 5, Title: "upkeep", URL: "https://gh/5", NodeID: "N5"}
+	r.run(decideUpkeep(c, UpkeepFacts{Up: u, Health: []Issue{{N: 6, Title: "flaky", URL: "https://gh/6"}}, Team: team,
+		New: []IssueComment{{11, "https://gh/c11", "r1"}, {12, "https://gh/c12", "r2"}, {13, "https://gh/c13", "r3"}}}))
+	wantLogs := []string{"upkeep: #6 moved to TES-9", "upkeep: comment 11 copied", "upkeep: comment 12 Linear copy failed"}
+	if strings.Join(logs, "\n") != strings.Join(wantLogs, "\n") {
+		t.Errorf("logs:\n%s", strings.Join(logs, "\n"))
+	}
+	if !strings.Contains(strings.Join(f.calls, "\n"), `POST /repos/own/lab/issues/6/comments {"body":"Moved to Linear: [TES-9](https://linear/TES-9)"}`) {
+		t.Errorf("link comment missing:\n%s", strings.Join(f.calls, "\n"))
+	}
+	if b, _ := os.ReadFile(c.upkeepSeen()); string(b) != "11\n" {
+		t.Errorf("seen %q", b)
+	}
+	for _, call := range f.calls {
+		if strings.Contains(call, "r3") || strings.Contains(call, "POST /repos/own/lab/issues ") {
+			t.Errorf("ran past stop: %s", call)
+		}
+	}
+}
+
+func TestRunnerFiles(t *testing.T) {
+	r, _ := testRunner(t, &fakeAPI{})
+	r.vars = map[string]string{"run": "run7"}
+	p := filepath.Join(r.w.c.Dir, "runs", "x")
+	r.run([]Action{Stamp{p, sha}, RecordBuild{p + "b"}, Touch{p + "t"}})
+	if b, _ := os.ReadFile(p); string(b) != sha+" 2000000000\n" {
+		t.Errorf("stamp %q", b)
+	}
+	if b, _ := os.ReadFile(p + "b"); string(b) != "2000000000 run7\n" {
+		t.Errorf("build %q", b)
+	}
+	if _, err := os.Stat(p + "t"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCodexEvents(t *testing.T) {
+	b := []byte(`{"type":"thread.started","thread_id":"th1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"phase":"commentary","text":"x"}}
+{"type":"item.completed","item":{"phase":"final_answer","text":"first"}}
+{"type":"item.completed","item":{"phase":"final_answer","text":"Done.\nVERDICT: PASS\n"}}
+`)
+	if th, a := codexEvents(b); th != "th1" || a != "Done.\nVERDICT: PASS" {
+		t.Errorf("%q %q", th, a)
+	}
+}
+
+func TestHoldUntil(t *testing.T) {
+	at := time.Date(2026, 12, 20, 23, 0, 0, 0, time.UTC)
+	if got := time.Unix(holdUntil(at), 0).UTC(); !got.Equal(time.Date(2026, 12, 21, 8, 5, 0, 0, time.UTC)) {
+		t.Errorf("got %v", got)
+	}
+}
