@@ -32,7 +32,10 @@ func TestLock(t *testing.T) {
 		t.Errorf("dead pid: ok=%v logs=%v", ok, logs)
 	}
 	os.Remove(filepath.Join(dir, "pid"))
-	if _, ok, _ := takeLock(dir, now, log); !ok || logs[2] != "stale lock removed (pid unknown)" {
+	if _, ok, _ := takeLock(dir, now, log); ok {
+		t.Error("took a lock still being set up")
+	}
+	if _, ok, _ := takeLock(dir, now.Add(91*time.Minute), log); !ok || logs[2] != "stale lock removed (pid unknown)" {
 		t.Errorf("no pid: ok=%v logs=%v", ok, logs)
 	}
 	l.release()
