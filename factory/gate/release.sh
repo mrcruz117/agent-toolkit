@@ -7,8 +7,8 @@ commit=$(git -C "$root" rev-parse --short HEAD)
 skill=$(git -C "$root" log -1 --format=%h -- factory/skills/review/SKILL.md)
 version=$(date +%Y%m%d-%H%M%S)-$commit
 dir=$HOME/.factory/releases/$version
-mkdir -p "$dir/gate" "$dir/skills/review"
 go vet ./... && go test ./...
+mkdir -p "$dir/gate" "$dir/skills/review"
 go build -o "$dir/gate/gate" .
 cp agy-remote.sh agy-local.sh archive.sh gemini-waiting.sh "$dir/gate/"
 cp "$root/factory/skills/review/SKILL.md" "$dir/skills/review/"

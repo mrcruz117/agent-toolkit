@@ -133,12 +133,24 @@ func watchdogCauses(now time.Time, beat, lock time.Time, hasBeat, hasLock bool) 
 }
 
 func watchdog(dir string) {
+	stamp := filepath.Join(dir, "watchdog-last")
+	awake := false
+	if st, err := os.Stat(stamp); err == nil && time.Since(st.ModTime()) < 6*time.Minute {
+		awake = true
+	}
+	writeFile(stamp, fmt.Sprintf("%d\n", time.Now().Unix()))
+	if !awake {
+		return
+	}
 	links, _ := filepath.Glob(filepath.Join(dir, "gate-*"))
 	for _, link := range links {
 		if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
 		name := strings.TrimPrefix(filepath.Base(link), "gate-")
+		if name == "watchdog" {
+			continue
+		}
 		c, err := loadConfig(dir, "", name)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

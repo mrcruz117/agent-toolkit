@@ -159,3 +159,22 @@ func TestHoldUntil(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestRunnerVarsScoped(t *testing.T) {
+	f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+		return 200, `{"data":{"issueCreate":{"issue":{"identifier":"TES-9","url":"u"}}}}`
+	}}
+	r, _ := testRunner(t, f)
+	r.log = func(string) {}
+	r.run([]Action{
+		Try{Do: LinearCreate{"T", "a", "d", ""}, Then: []Action{Try{Do: Comment{1, "in {id}"}}}},
+		LinearCreate{"T", "b", "GET /items/{id}", ""},
+		Comment{2, "after {id}"},
+	})
+	all := strings.Join(f.calls, "\n")
+	for _, want := range []string{`"body":"in TES-9"`, `GET /items/{id}`, `"body":"after {id}"`} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %s in\n%s", want, all)
+		}
+	}
+}

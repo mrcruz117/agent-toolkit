@@ -49,13 +49,15 @@ func factoryDir() string {
 	return filepath.Dir(dir)
 }
 
-func main() {
+func main() { os.Exit(run()) }
+
+func run() int {
 	args := os.Args[1:]
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".factory")
 	if len(args) == 1 && args[0] == "watchdog" {
 		watchdog(dir)
-		return
+		return 0
 	}
 	dry := len(args) == 2 && args[0] == "--dry-run"
 	status := len(args) == 2 && args[0] == "status"
@@ -64,7 +66,7 @@ func main() {
 	}
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, "usage: gate [--dry-run | status] <repo-name> | gate watchdog")
-		os.Exit(2)
+		return 2
 	}
 	name := args[0]
 	lg := logger{filepath.Join(dir, "factory-"+name+".log"), time.Now}
@@ -73,20 +75,20 @@ func main() {
 		if c.Name == "" && err.Error() != "" {
 			fmt.Fprintln(os.Stderr, err)
 		}
-		os.Exit(1)
+		return 1
 	}
 	if status {
 		ts := &tokenSource{c: c}
 		if err := ts.refresh(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
 		w := &World{c: c, gh: newGitHub(githubAPI, func() string { return ts.tok }), lin: newLinear("https://api.linear.app/graphql", c.LinearKey), now: time.Now}
 		if err := showStatus(w); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 	logf := lg.line
 	var record []string
@@ -98,7 +100,7 @@ func main() {
 	} else {
 		l, ok := takeLock(filepath.Join(dir, "factory-"+name+".lock"), time.Now(), logf)
 		if !ok {
-			return
+			return 0
 		}
 		defer l.release()
 	}
@@ -132,7 +134,7 @@ func main() {
 	}
 	if !refresh() {
 		flush(nil)
-		os.Exit(1)
+		return 1
 	}
 	w := &World{c: c, gh: newGitHub(githubAPI, func() string { return ts.tok }), lin: newLinear("https://api.linear.app/graphql", c.LinearKey), now: time.Now, alerts: alerts}
 	w.gh.onErr = func(what string, err error) { alerts.apiError("GitHub", what, err) }
@@ -146,6 +148,7 @@ func main() {
 			fmt.Println(s)
 		}
 	}
+	return 0
 }
 
 func pass(r *Runner, refresh func() bool) {
