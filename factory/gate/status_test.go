@@ -33,14 +33,28 @@ Open PRs:
 }
 
 func TestWatchdogCauses(t *testing.T) {
-	if c := watchdogCauses(now, now.Add(-5*time.Minute), true); len(c) != 0 {
+	if c := watchdogCauses(now, now.Add(-5*time.Minute), true, now.Add(-2*time.Hour), true); len(c) != 0 {
 		t.Errorf("healthy: %v", c)
 	}
-	c := watchdogCauses(now, now.Add(-6*time.Minute), true)
+	c := watchdogCauses(now, now.Add(-6*time.Minute), true, time.Time{}, false)
 	if len(c) != 1 || c[0][1] != "The last gate launch was 6m ago. Check the launchd job." {
 		t.Errorf("late: %v", c)
 	}
-	if c := watchdogCauses(now, time.Time{}, false); len(c) != 1 || c[0][1] != "No gate launch has been recorded." {
+	if c := watchdogCauses(now, time.Time{}, false, time.Time{}, false); len(c) != 1 || c[0][1] != "No gate launch has been recorded." {
 		t.Errorf("never: %v", c)
+	}
+}
+
+func TestWatchdogPassesNotFinishing(t *testing.T) {
+	c := watchdogCauses(now, now.Add(-time.Minute), true, now.Add(-121*time.Minute), true)
+	if len(c) != 1 || c[0][0] != "no gate pass has finished for over 2 hours" {
+		t.Errorf("got %v", c)
+	}
+}
+
+func TestTokenFreshWallClock(t *testing.T) {
+	at := time.Now()
+	if !tokenFresh(at, at.Add(3000*time.Second)) || tokenFresh(at, at.Round(0).Add(3001*time.Second)) {
+		t.Error("token age")
 	}
 }

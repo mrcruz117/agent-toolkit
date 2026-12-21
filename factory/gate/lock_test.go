@@ -40,3 +40,16 @@ func TestLock(t *testing.T) {
 		t.Error("lock not released")
 	}
 }
+
+func TestLockReleaseKeepsOthers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "x.lock")
+	l, ok, _ := takeLock(dir, time.Now(), func(string) {})
+	if !ok {
+		t.Fatal("take")
+	}
+	os.WriteFile(filepath.Join(dir, "pid"), []byte("424242\n"), 0o644)
+	l.release()
+	if _, err := os.Stat(filepath.Join(dir, "pid")); err != nil {
+		t.Error("released another pass's lock")
+	}
+}
