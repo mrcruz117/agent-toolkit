@@ -82,7 +82,8 @@ Everything the shell gate writes that it, other tools or people read later stays
 
 ## Status (2026-12-21)
 - Steps 1–4 done. Step 6 tooling done (`release.sh`, `install.sh <name> --go`, rollback `install.sh <name>` restores the saved shell plist).
-- setup-lab runs the Go gate from release `20261220-224137-ac1df34` since 03:41Z. Watchdog job installed (`~/.factory/gate-watchdog`).
-- Step 7 in progress: TES-71 (gemini, local run) is the end-to-end ticket on setup-lab. Then a promotion.
-- Shadow (step 5) keeps running for ventures and triage: a loop runs `~/.factory/shadow/gate --dry-run <name>` every 20 s into `~/.factory/shadow/<name>.txt`; compare against `factory-<name>.log`. 11 action types matched, no real mismatches.
-- Left from the independent review, before ventures/triage switch: lock-age watchdog check can never fire (alert when a launch breaks a live pid's lock instead); Linear auth failures may come back as HTTP 400 and go unalerted; rerun should check the ticket is still in a started state; small byte differences (unreadable spec → shell writes empty, Go writes `none`; refs matching across lines; STUCK strips one leading space in shell; `unknown tracker` log line; review seconds measured before posting); archive tmux error noise in `.err`; watchdog mints a token every run; `WaitDelay` on review commands.
+- setup-lab runs the Go gate (release `20261220-225229-042f4b3`). Watchdog job installed (`~/.factory/gate-watchdog`).
+- Step 7 on setup-lab: TES-71 went end to end on the Go gate (local Gemini build → PR #95 → Codex PASS → squash merge), then promotion #96 (verified via spec → merge → dev fast-forward). No fix round was needed.
+- Shadow (step 5) keeps running for ventures and triage: `~/.factory/shadow/gate --dry-run <name>` every 20 s into `~/.factory/shadow/<name>.txt`, compared against `factory-<name>.log`.
+- Review items fixed. Left as is: review seconds measured before posting (about a second off); the rerun's STUCK check trims all leading spaces (new check, no shell counterpart).
+- Next: switch ventures, then triage, with the user's yes, each between passes.
