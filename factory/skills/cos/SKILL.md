@@ -27,6 +27,7 @@ Queue empty → `health` tickets, one at a time.
 - Builder: gemini by default; claude for unclear or design-heavy work. Unsure → your judgment.
 - Builder codex only when the user asks for it on that ticket. Never pick it yourself.
 - Builder gemini or codex → no thread; move the ticket to Todo. The gate runs it.
+- Experiment or exploration → ticket says "Open the PR as a draft." I check it.
 - Pick: ready tickets, blockers closed, lowest number first.
 - One unit first, then fan out.
 - Brief: first line "/<skill> read the <skill> skill directly before anything else if you cant load it", then ticket link, done-when.
