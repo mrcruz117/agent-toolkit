@@ -47,6 +47,10 @@ func takeLock(dir string, now time.Time, log func(string)) (*lock, bool, string)
 }
 
 func (l *lock) release() {
+	b, _ := os.ReadFile(filepath.Join(l.dir, "pid"))
+	if strings.TrimSpace(string(b)) != strconv.Itoa(os.Getpid()) {
+		return
+	}
 	os.Remove(filepath.Join(l.dir, "pid"))
 	os.Remove(l.dir)
 }

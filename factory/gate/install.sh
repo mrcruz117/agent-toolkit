@@ -44,7 +44,9 @@ if [ "${2:-}" = --go ]; then
   release=${3:-$(ls -d "$DIR"/releases/*/ 2>/dev/null | sort | while read -r d; do [ -x "$d/gate/gate" ] && echo "$d"; done | tail -1)}
   release=${release%/}
   [ -x "$release/gate/gate" ] || { echo "no release at ${release:-$DIR/releases}; run release.sh" >&2; exit 1; }
-  [ -d "$DIR/factory-$NAME.lock" ] && { echo "a gate pass holds $DIR/factory-$NAME.lock; try again when it ends" >&2; exit 1; }
+  mkdir "$DIR/factory-$NAME.lock" 2>/dev/null || { echo "a gate pass holds $DIR/factory-$NAME.lock; try again when it ends" >&2; exit 1; }
+  echo $$ > "$DIR/factory-$NAME.lock/pid"
+  trap 'rm -rf "$DIR/factory-$NAME.lock"' EXIT
   [ -f "$PLIST" ] && [ ! -L "$LINK" ] && cp "$PLIST" "$BACKUP"
   ln -sfn "$release" "$LINK"
   ln -sfn "$release" "$DIR/gate-watchdog"
@@ -54,9 +56,11 @@ if [ "${2:-}" = --go ]; then
   exit 0
 fi
 [ $# -eq 1 ] || { echo "usage: install.sh <repo-name> [--go [release-dir]]" >&2; exit 2; }
-[ -d "$DIR/factory-$NAME.lock" ] && { echo "a gate pass holds $DIR/factory-$NAME.lock; try again when it ends" >&2; exit 1; }
+mkdir "$DIR/factory-$NAME.lock" 2>/dev/null || { echo "a gate pass holds $DIR/factory-$NAME.lock; try again when it ends" >&2; exit 1; }
+echo $$ > "$DIR/factory-$NAME.lock/pid"
+trap 'rm -rf "$DIR/factory-$NAME.lock"' EXIT
 rm -f "$LINK" "$DIR"/runs/"$NAME"-build-*.retry
-if ! ls "$DIR"/gate-* 2>/dev/null | grep -qv '/gate-watchdog$'; then
+if [ -z "$(find "$DIR" -maxdepth 1 -type l -name 'gate-*' ! -name gate-watchdog)" ]; then
   launchctl bootout "gui/$(id -u)/com.factory.watchdog" 2>/dev/null || true
   rm -f "$WATCH" "$DIR/gate-watchdog"
 fi

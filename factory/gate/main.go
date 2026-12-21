@@ -17,8 +17,10 @@ type tokenSource struct {
 	at  time.Time
 }
 
+func tokenFresh(at, now time.Time) bool { return now.Unix()-at.Unix() <= 3000 }
+
 func (t *tokenSource) refresh() error {
-	if t.tok != "" && time.Since(t.at) <= 3000*time.Second {
+	if t.tok != "" && tokenFresh(t.at, time.Now()) {
 		return nil
 	}
 	key, err := readAppKey(filepath.Join(t.c.Dir, "gate-app.pem"))
@@ -118,7 +120,7 @@ func run() int {
 	refresh := func() bool {
 		if err := ts.refresh(); err != nil {
 			logf("token refresh failed")
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339), "token refresh:", err)
 			alerts.apiError("GitHub", "token refresh", err)
 			return false
 		}
@@ -150,6 +152,9 @@ func run() int {
 	r.review = func(a Review) (ReviewResult, bool) { return r.vendor.runReview(r, a, refresh) }
 	pass(r, refresh)
 	flush(w.gh)
+	if !dry {
+		writeFile(donePath(dir, name), fmt.Sprintf("%d\n", time.Now().Unix()))
+	}
 	if dry {
 		for _, s := range record {
 			fmt.Println(s)
@@ -179,7 +184,7 @@ func pass(r *Runner, refresh func() bool) {
 	}
 	prs, err := w.openPRs()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "open PRs:", err)
+		fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339), "open PRs:", err)
 	}
 	for _, pr := range prs {
 		if !refresh() {

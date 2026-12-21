@@ -117,7 +117,9 @@ func showStatus(w *World) error {
 
 func heartbeatPath(dir, name string) string { return filepath.Join(dir, "heartbeat-"+name) }
 
-func watchdogCauses(now time.Time, beat time.Time, hasBeat bool) [][2]string {
+func donePath(dir, name string) string { return filepath.Join(dir, "pass-done-"+name) }
+
+func watchdogCauses(now time.Time, beat time.Time, hasBeat bool, done time.Time, hasDone bool) [][2]string {
 	var out [][2]string
 	if !hasBeat || now.Sub(beat) > 5*time.Minute {
 		detail := "No gate launch has been recorded."
@@ -125,6 +127,9 @@ func watchdogCauses(now time.Time, beat time.Time, hasBeat bool) [][2]string {
 			detail = fmt.Sprintf("The last gate launch was %s. Check the launchd job.", ago(now, beat))
 		}
 		out = append(out, [2]string{"the gate has not run for over 5 minutes", detail})
+	}
+	if hasDone && now.Sub(done) > 2*time.Hour {
+		out = append(out, [2]string{"no gate pass has finished for over 2 hours", fmt.Sprintf("The last pass finished %s. Passes start but crash or hang; check factory-<name>.err.", ago(now, done))})
 	}
 	return out
 }
@@ -162,7 +167,12 @@ func watchdog(dir string) {
 		path := filepath.Join(dir, "alerts-watchdog-"+name+".json")
 		prev, _ := os.ReadFile(path)
 		a := newAlerts(prev)
-		for _, cs := range watchdogCauses(now, beat, berr == nil) {
+		var done time.Time
+		ds, derr := os.Stat(donePath(dir, name))
+		if derr == nil {
+			done = ds.ModTime()
+		}
+		for _, cs := range watchdogCauses(now, beat, berr == nil, done, derr == nil) {
 			a.surprise(cs[0], cs[1])
 		}
 		due := a.due(now)
