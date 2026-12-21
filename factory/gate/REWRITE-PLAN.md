@@ -83,6 +83,6 @@ Everything the shell gate writes that it, other tools or people read later stays
 ## Status (2026-12-21)
 - Steps 1–7 done. All three projects (setup-lab, ventures, triage) run the Go gate, release `20261220-230844-0208eb1`, since 04:10Z. Watchdog job installed. Shadow loop stopped.
 - Rollback per project: `~/agentic-wf/factory/gate/install.sh <name>` restores the saved shell plist (`~/.factory/com.factory.<name>.plist.shell`); factory.sh must keep working until step 8.
-- Run live on Go so far: local Gemini build, PASS review and squash merge, promotion, FAIL then remote Gemini fix redispatch, upkeep copy and rotate, parking after 3 rounds. First live runs still to watch: stalled fix, Gemini hold, review recovery, upkeep move to Linear and report check.
+- Run live on Go so far: local Gemini build, PASS review and squash merge, promotion, FAIL then remote Gemini fix redispatch, upkeep copy and rotate, parking after 3 rounds, Gemini hold with local fallback. First live runs still to watch: stalled fix, review recovery, upkeep move to Linear and report check.
 - Known, left as is: review seconds measured before posting; rerun STUCK check trims all leading spaces; build-watch note keeps retrying when Linear returns a GraphQL error (shell cleared the build file).
 - Step 8: delete the shell gate after a week clean (around 2026-12-28).
