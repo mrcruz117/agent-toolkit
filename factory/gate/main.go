@@ -109,6 +109,7 @@ func run() int {
 		}
 		defer l.release()
 		hung = h
+		go keepBeating(heartbeatPath(dir, name), time.Minute)
 	}
 	alertsPath := filepath.Join(dir, "alerts-"+name+".json")
 	prev, _ := os.ReadFile(alertsPath)
@@ -224,4 +225,10 @@ func postAlert(c Config, lin *Linear, gh *GitHub, cause, detail string) bool {
 		return false
 	}
 	return gh.Do("POST", "repos/"+c.Repo+"/issues", map[string]string{"title": "gate alert: " + cause, "body": body}, nil) == nil
+}
+
+func keepBeating(path string, every time.Duration) {
+	for range time.Tick(every) {
+		writeFile(path, fmt.Sprintf("%d\n", time.Now().Unix()))
+	}
 }
