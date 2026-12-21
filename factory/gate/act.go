@@ -18,6 +18,7 @@ type Runner struct {
 	vendor  Vendors
 	lastErr string
 	vars    map[string]string
+	got     map[string]string
 }
 
 func (r *Runner) run(as []Action) bool {
@@ -89,14 +90,28 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 	}
 	switch a := a.(type) {
 	case Try:
-		ok, stop := r.do(subst(a.Do, r.vars))
+		saved := r.vars
+		defer func() { r.vars = saved }()
+		r.got = nil
+		ok, stop := r.do(subst(a.Do, saved))
 		if stop {
 			return false, true
 		}
 		next := a.Then
+		if ok && r.got != nil {
+			merged := map[string]string{}
+			for k, v := range saved {
+				merged[k] = v
+			}
+			for k, v := range r.got {
+				merged[k] = v
+			}
+			r.vars = merged
+		}
 		if !ok {
 			next = a.Else
 		}
+		r.got = nil
 		return ok, !r.run(next)
 	case Stop:
 		return true, true
@@ -169,7 +184,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		if !try(gh.Do("POST", repo+"/issues", map[string]string{"title": "upkeep", "body": a.Body}, &is)) {
 			return false, false
 		}
-		r.vars = map[string]string{"node": is.NodeID}
+		r.got = map[string]string{"node": is.NodeID}
 		return true, false
 	case PinSwap:
 		var out struct {
@@ -215,7 +230,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		if !try(err) {
 			return false, false
 		}
-		r.vars = map[string]string{"id": out.IssueCreate.Issue.Identifier, "url": out.IssueCreate.Issue.URL}
+		r.got = map[string]string{"id": out.IssueCreate.Issue.Identifier, "url": out.IssueCreate.Issue.URL}
 		return true, false
 	case Stamp:
 		return try(writeFile(a.Path, fmt.Sprintf("%s %d\n", a.SHA, r.w.now().Unix()))), false
@@ -235,7 +250,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 	case Dispatch:
 		id, ok := r.vendor.dispatch(r, a)
 		if ok {
-			r.vars = map[string]string{"run": id}
+			r.got = map[string]string{"run": id}
 		}
 		return ok, false
 	case BuildFailed:

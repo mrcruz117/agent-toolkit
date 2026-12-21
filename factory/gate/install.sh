@@ -38,17 +38,34 @@ PLIST
   launchctl bootstrap "gui/$(id -u)" "$file"
 }
 
+BACKUP=$DIR/$LABEL.plist.shell
+WATCH=$HOME/Library/LaunchAgents/com.factory.watchdog.plist
 if [ "${2:-}" = --go ]; then
-  release=${3:-$(ls -d "$DIR"/releases/*/ 2>/dev/null | sort | tail -1)}
+  release=${3:-$(ls -d "$DIR"/releases/*/ 2>/dev/null | sort | while read -r d; do [ -x "$d/gate/gate" ] && echo "$d"; done | tail -1)}
   release=${release%/}
   [ -x "$release/gate/gate" ] || { echo "no release at ${release:-$DIR/releases}; run release.sh" >&2; exit 1; }
+  [ -d "$DIR/factory-$NAME.lock" ] && { echo "a gate pass holds $DIR/factory-$NAME.lock; try again when it ends" >&2; exit 1; }
+  [ -f "$PLIST" ] && [ ! -L "$LINK" ] && cp "$PLIST" "$BACKUP"
   ln -sfn "$release" "$LINK"
+  ln -sfn "$release" "$DIR/gate-watchdog"
   plist "$LABEL" "$PLIST" 60 "factory-$NAME" "$LINK/gate/gate" "$NAME"
-  plist com.factory.watchdog "$HOME/Library/LaunchAgents/com.factory.watchdog.plist" 300 watchdog "$LINK/gate/gate" watchdog
-  echo "installed $LABEL on $(basename "$release"); log: $DIR/factory-$NAME.log"
+  plist com.factory.watchdog "$WATCH" 300 watchdog "$DIR/gate-watchdog/gate/gate" watchdog
+  echo "installed $LABEL on $(basename "$release"); log: $DIR/factory-$NAME.log; rollback: $(cd "$(dirname "$0")" && pwd)/install.sh $NAME"
   exit 0
 fi
 [ $# -eq 1 ] || { echo "usage: install.sh <repo-name> [--go [release-dir]]" >&2; exit 2; }
-rm -f "$LINK"
+[ -d "$DIR/factory-$NAME.lock" ] && { echo "a gate pass holds $DIR/factory-$NAME.lock; try again when it ends" >&2; exit 1; }
+rm -f "$LINK" "$DIR"/runs/"$NAME"-build-*.retry
+if ! ls "$DIR"/gate-* 2>/dev/null | grep -qv '/gate-watchdog$'; then
+  launchctl bootout "gui/$(id -u)/com.factory.watchdog" 2>/dev/null || true
+  rm -f "$WATCH" "$DIR/gate-watchdog"
+fi
+if [ -f "$BACKUP" ]; then
+  cp "$BACKUP" "$PLIST" && rm -f "$BACKUP"
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  echo "restored $LABEL from its saved shell plist"
+  exit 0
+fi
 plist "$LABEL" "$PLIST" 60 "factory-$NAME" /bin/bash "$HERE/factory.sh" "$NAME"
 echo "installed $LABEL (shell gate); log: $DIR/factory-$NAME.log"
