@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -56,5 +58,15 @@ func TestTokenFreshWallClock(t *testing.T) {
 	at := time.Now()
 	if !tokenFresh(at, at.Add(3000*time.Second)) || tokenFresh(at, at.Round(0).Add(3001*time.Second)) {
 		t.Error("token age")
+	}
+}
+
+func TestHeartbeatDuringLongPass(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "heartbeat-x")
+	go keepBeating(path, 20*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	st, err := os.Stat(path)
+	if err != nil || time.Since(st.ModTime()) > time.Second {
+		t.Fatalf("heartbeat not kept fresh: %v", err)
 	}
 }
