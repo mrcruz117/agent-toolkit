@@ -245,9 +245,19 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		if !ok {
 			return false, false
 		}
+		v := verdictOf(res.Answer)
+		bad := v != "VERDICT: PASS" && v != "VERDICT: FAIL"
+		detail := fmt.Sprintf("#%d round %d, thread %s: %q", a.PR.N, a.Round, orNone(res.Thread), v)
+		if bad {
+			r.w.alerts.surprise("Codex review ended without a verdict", detail)
+		}
+		r.w.alerts.outcome("review", bad, detail)
 		return true, !r.run(afterReview(c, a.PR, a.Round, res))
 	case StartArchive:
 		return try(r.vendor.startArchive()), false
+	case Outcome:
+		r.w.alerts.outcome(a.Kind, a.Bad, a.Detail)
+		return true, false
 	case RunGeminiWaiting:
 		r.vendor.geminiWaiting()
 		return true, false

@@ -11,6 +11,14 @@ type LinearMove struct{ Ticket, State string }
 type LinearComment struct{ Ticket, Body string }
 type RecordBuild struct{ Path string }
 type Stop struct{}
+type Outcome struct {
+	Kind   string
+	Bad    bool
+	Detail string
+}
+
+func (a Outcome) Key() string { return fmt.Sprintf("outcome %s bad=%v %s", a.Kind, a.Bad, a.Detail) }
+
 type BuildFailed struct{ Ticket, Builder, Ready string }
 
 func (a LinearMove) Key() string    { return fmt.Sprintf("linear-move %s %s", a.Ticket, a.State) }
@@ -57,6 +65,7 @@ func decidePickup(c Config, t Candidate, f PickupFacts) []Action {
 			Do: Dispatch{t.Builder, t.Ticket, "build", f.Prompt},
 			Then: []Action{
 				RecordBuild{c.buildFile(t.Ticket)},
+				RemoveFile{c.retryFile(t.Ticket)},
 				comment(t.Ticket, fmt.Sprintf("The gate started a %s build, run {run}.", t.Builder)),
 			},
 			Else: []Action{BuildFailed{t.Ticket, t.Builder, f.Current}},
@@ -88,23 +97,57 @@ type BuildRecord struct {
 	Run    string
 }
 
-func decideBuildWatch(c Config, now time.Time, b BuildRecord, heads []string) []Action {
-	if now.Unix()-b.At <= int64(c.BuilderTimeout/time.Second) {
+type BuildFacts interface {
+	Retry() (BuildRecord, bool)
+	Builder() (string, bool)
+	BranchPushed() bool
+	Held() bool
+	LocalStuck() bool
+	Prompt(builder string) string
+}
+
+func (c Config) retryFile(t string) string { return c.buildFile(t) + ".retry" }
+
+func decideBuildWatch(c Config, now time.Time, b BuildRecord, heads []string, f BuildFacts) []Action {
+	lim := int64(c.BuilderTimeout / time.Second)
+	if now.Unix()-b.At <= lim {
 		return nil
 	}
+	clear := []Action{RemoveFile{c.buildFile(b.Ticket)}, RemoveFile{c.retryFile(b.Ticket)}}
 	suffix := "/" + strings.ToLower(b.Ticket)
 	for _, h := range heads {
 		if strings.HasSuffix(strings.ToLower(h), suffix) {
-			return []Action{RemoveFile{c.buildFile(b.Ticket)}}
+			return append(clear, Outcome{"build", false, ""})
 		}
 	}
+	retry, retried := f.Retry()
+	if retried && now.Unix()-retry.At <= lim {
+		return nil
+	}
+	run := b.Run
+	if retried {
+		run = retry.Run
+	}
 	mins := int(c.BuilderTimeout / time.Minute)
+	note := Try{
+		Do:   LinearComment{b.Ticket, fmt.Sprintf("The gate build run %s opened no PR within %d minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry.", run, mins)},
+		Then: append([]Action{Log{fmt.Sprintf("%s build: no PR after %dm, ticket told", b.Ticket, mins)}}, append(clear, Outcome{"build", true, b.Ticket + " run " + run})...),
+	}
+	if retried {
+		return []Action{note}
+	}
+	v, ok := f.Builder()
+	if !ok || f.BranchPushed() || v == "gemini" && f.Held() || f.LocalStuck() {
+		return []Action{note}
+	}
 	return []Action{Try{
-		Do: LinearComment{b.Ticket, fmt.Sprintf("The gate build run %s opened no PR within %d minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry.", b.Run, mins)},
+		Do: Dispatch{v, b.Ticket, "build", f.Prompt(v)},
 		Then: []Action{
-			Log{fmt.Sprintf("%s build: no PR after %dm, ticket told", b.Ticket, mins)},
-			RemoveFile{c.buildFile(b.Ticket)},
+			RecordBuild{c.retryFile(b.Ticket)},
+			Log{fmt.Sprintf("%s build: no PR after %dm, started again", b.Ticket, mins)},
+			comment(b.Ticket, fmt.Sprintf("The gate build run %s opened no PR within %d minutes, so the gate started it once more, run {run}.", b.Run, mins)),
 		},
+		Else: []Action{note},
 	}}
 }
 

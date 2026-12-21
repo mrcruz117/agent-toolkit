@@ -11,10 +11,11 @@ import (
 )
 
 type World struct {
-	c   Config
-	gh  *GitHub
-	lin *Linear
-	now func() time.Time
+	c      Config
+	gh     *GitHub
+	lin    *Linear
+	now    func() time.Time
+	alerts *Alerts
 }
 
 func readStamped(path string) (Stamped, bool) {

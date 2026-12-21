@@ -8,12 +8,12 @@ import (
 func TestPickup(t *testing.T) {
 	g := Candidate{"TES-1", "gemini", []string{"TES-0"}}
 	ok := PickupFacts{BlockersDone: map[string]bool{"TES-0": true}, Started: "s1", Current: "r1", Prompt: "P"}
-	started := "linear-move TES-1 s1 ? [dispatch gemini TES-1 build ? [record-build /d/runs/lab-build-TES-1; linear-comment TES-1 The gate started a gemini build, run {run}. ? [] : [log TES-1: comment failed]] : [build-failed TES-1 gemini]] : [log TES-1: cannot move to started]"
+	started := "linear-move TES-1 s1 ? [dispatch gemini TES-1 build ? [record-build /d/runs/lab-build-TES-1; rm /d/runs/lab-build-TES-1.retry; linear-comment TES-1 The gate started a gemini build, run {run}. ? [] : [log TES-1: comment failed]] : [build-failed TES-1 gemini]] : [log TES-1: cannot move to started]"
 	check(t, "starts", decidePickup(cfg, g, ok), started)
 	check(t, "blocked", decidePickup(cfg, g, with2(ok, func(f *PickupFacts) { f.BlockersDone = nil })))
 	check(t, "held", decidePickup(cfg, g, with2(ok, func(f *PickupFacts) { f.Held = true })))
 	check(t, "codex ignores hold", decidePickup(cfg, Candidate{"TES-1", "codex", nil}, with2(ok, func(f *PickupFacts) { f.Held = true; f.Prompt = "P" })),
-		"linear-move TES-1 s1 ? [dispatch codex TES-1 build ? [record-build /d/runs/lab-build-TES-1; linear-comment TES-1 The gate started a codex build, run {run}. ? [] : [log TES-1: comment failed]] : [build-failed TES-1 codex]] : [log TES-1: cannot move to started]")
+		"linear-move TES-1 s1 ? [dispatch codex TES-1 build ? [record-build /d/runs/lab-build-TES-1; rm /d/runs/lab-build-TES-1.retry; linear-comment TES-1 The gate started a codex build, run {run}. ? [] : [log TES-1: comment failed]] : [build-failed TES-1 codex]] : [log TES-1: cannot move to started]")
 	check(t, "no started state", decidePickup(cfg, g, with2(ok, func(f *PickupFacts) { f.Started = "" })), "log TES-1: cannot move to started")
 	if got := pickupTask(cfg, g); got != "Task: build this ticket. Branch gemini/tes-1 from origin/dev, push it, and open one PR into dev." {
 		t.Error(got)
@@ -30,12 +30,45 @@ func TestBuildFailed(t *testing.T) {
 		"linear-comment TES-1 The gate could not start a codex build: Antigravity refused the run: nope Move this back to the ready state to retry. ? [] : [log TES-1: comment failed]")
 }
 
+type fakeBuild struct {
+	retry        *BuildRecord
+	builder      string
+	pushed, held bool
+	stuck        bool
+}
+
+func (f fakeBuild) Retry() (BuildRecord, bool) {
+	if f.retry == nil {
+		return BuildRecord{}, false
+	}
+	return *f.retry, true
+}
+func (f fakeBuild) Builder() (string, bool) { return f.builder, f.builder != "" }
+func (f fakeBuild) BranchPushed() bool      { return f.pushed }
+func (f fakeBuild) Held() bool              { return f.held }
+func (f fakeBuild) LocalStuck() bool        { return f.stuck }
+func (f fakeBuild) Prompt(v string) string  { return "P " + v }
+
 func TestBuildWatch(t *testing.T) {
 	b := BuildRecord{"TES-1", now.Unix() - 3601, "run9"}
-	check(t, "young", decideBuildWatch(cfg, now, BuildRecord{"TES-1", now.Unix() - 3600, "r"}, nil))
-	check(t, "pr found", decideBuildWatch(cfg, now, b, []string{"x", "Gemini/TES-1"}), "rm /d/runs/lab-build-TES-1")
-	check(t, "prefix only", decideBuildWatch(cfg, now, b, []string{"gemini/tes-10"}),
-		"linear-comment TES-1 The gate build run run9 opened no PR within 60 minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry. ? [log TES-1 build: no PR after 60m, ticket told; rm /d/runs/lab-build-TES-1] : []")
+	g := fakeBuild{builder: "gemini"}
+	clear := "rm /d/runs/lab-build-TES-1; rm /d/runs/lab-build-TES-1.retry"
+	note := func(run string) string {
+		return "linear-comment TES-1 The gate build run " + run + " opened no PR within 60 minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry. ? [log TES-1 build: no PR after 60m, ticket told; " + clear + "; outcome build bad=true TES-1 run " + run + "] : []"
+	}
+	rerun := "dispatch gemini TES-1 build ? [record-build /d/runs/lab-build-TES-1.retry; log TES-1 build: no PR after 60m, started again; linear-comment TES-1 The gate build run run9 opened no PR within 60 minutes, so the gate started it once more, run {run}. ? [] : [log TES-1: comment failed]] : [" + note("run9") + "]"
+	check(t, "young", decideBuildWatch(cfg, now, BuildRecord{"TES-1", now.Unix() - 3600, "r"}, nil, g))
+	check(t, "pr found", decideBuildWatch(cfg, now, b, []string{"x", "Gemini/TES-1"}, g), "rm /d/runs/lab-build-TES-1", "rm /d/runs/lab-build-TES-1.retry", "outcome build bad=false ")
+	check(t, "prefix only reruns", decideBuildWatch(cfg, now, b, []string{"gemini/tes-10"}, g), rerun)
+	check(t, "branch pushed", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", pushed: true}), note("run9"))
+	check(t, "held", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", held: true}), note("run9"))
+	if k := decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "codex", held: true})[0].(Try).Do.Key(); k != "dispatch codex TES-1 build" {
+		t.Errorf("codex ignores hold: %s", k)
+	}
+	check(t, "local stuck", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", stuck: true}), note("run9"))
+	check(t, "no builder", decideBuildWatch(cfg, now, b, nil, fakeBuild{}), note("run9"))
+	check(t, "retry running", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", retry: &BuildRecord{At: now.Unix() - 3600, Run: "run10"}}))
+	check(t, "retry failed too", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", retry: &BuildRecord{At: now.Unix() - 3601, Run: "run10"}}), note("run10"))
 }
 
 func TestArchive(t *testing.T) {

@@ -157,8 +157,7 @@ func (w *World) builds() []BuildRecord {
 		if strings.Contains(t, ".") {
 			continue
 		}
-		var b BuildRecord
-		fmt.Sscan(readTrim(f), &b.At, &b.Run)
+		b, _ := readBuild(f)
 		b.Ticket = t
 		out = append(out, b)
 	}
@@ -325,4 +324,58 @@ func (w *World) geminiWaitingLast() int64 {
 	var t int64
 	fmt.Sscan(readTrim(filepath.Join(w.c.Dir, fmt.Sprintf("gemini-waiting-%s.last", w.c.Name))), &t)
 	return t
+}
+
+type liveBuild struct {
+	w *World
+	b BuildRecord
+}
+
+func readBuild(path string) (BuildRecord, bool) {
+	text := readTrim(path)
+	if text == "" {
+		return BuildRecord{}, false
+	}
+	var b BuildRecord
+	fmt.Sscan(text, &b.At, &b.Run)
+	return b, true
+}
+
+func (l liveBuild) Retry() (BuildRecord, bool) { return readBuild(l.w.c.retryFile(l.b.Ticket)) }
+func (l liveBuild) Builder() (string, bool)    { return l.w.builderOf(l.b.Ticket) }
+func (l liveBuild) Held() bool                 { return l.w.held() }
+
+func (l liveBuild) BranchPushed() bool {
+	v, ok := l.Builder()
+	if !ok {
+		return true
+	}
+	err := l.w.gh.Do("GET", fmt.Sprintf("repos/%s/branches/%s/%s", l.w.c.Repo, v, strings.ToLower(l.b.Ticket)), nil, nil)
+	if he, ok := err.(*httpError); ok && he.Status == 404 {
+		return false
+	}
+	return true
+}
+
+func (l liveBuild) LocalStuck() bool {
+	if !strings.HasPrefix(l.b.Run, "local-") {
+		return false
+	}
+	files, _ := filepath.Glob(l.w.c.runs(fmt.Sprintf("%s-%s-*-*.log", l.w.c.Name, l.b.Ticket)))
+	newest, at := "", time.Time{}
+	for _, f := range files {
+		if st, err := os.Stat(f); err == nil && st.ModTime().After(at) {
+			newest, at = f, st.ModTime()
+		}
+	}
+	for _, line := range strings.Split(readTrim(newest), "\n") {
+		if strings.HasPrefix(strings.TrimLeft(line, " "), "STUCK:") {
+			return true
+		}
+	}
+	return false
+}
+
+func (l liveBuild) Prompt(v string) string {
+	return l.w.builderPrompt(l.b.Ticket, v, pickupTask(l.w.c, Candidate{Ticket: l.b.Ticket, Builder: v}))
 }
