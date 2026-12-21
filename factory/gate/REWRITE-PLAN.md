@@ -18,7 +18,7 @@ All three use `TRACKER=linear`. The GitHub tracker path stays, but no live proje
 ## Shape: observe → decide → act
 Each pass:
 1. **Observe:** one snapshot of GitHub (PRs, statuses, labels, comments, reviews), Linear (tickets) and the state files.
-2. **Decide:** a pure function `decide(snapshot) → []Action`. No I/O.
+2. **Decide:** pure functions `decide(facts) → []Action`. Facts are read through a read-only view that fetches lazily, so a pass makes no more API calls than the shell gate. Steps whose next move depends on an outcome (merge, update, dispatch, review) carry `Then`/`Else` actions.
 3. **Act:** an executor runs the actions and writes the log lines.
 
 Dry run = print the actions. Shadow = compare actions. Tests = snapshot → actions tables, built from snapshots that dry runs save from real projects, plus the existing `runs/*.prompt` files.
