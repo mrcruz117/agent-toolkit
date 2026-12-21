@@ -35,6 +35,7 @@ type fakeBuild struct {
 	builder      string
 	pushed, held bool
 	stuck        bool
+	moved        bool
 }
 
 func (f fakeBuild) Retry() (BuildRecord, bool) {
@@ -47,6 +48,7 @@ func (f fakeBuild) Builder() (string, bool) { return f.builder, f.builder != "" 
 func (f fakeBuild) BranchPushed() bool      { return f.pushed }
 func (f fakeBuild) Held() bool              { return f.held }
 func (f fakeBuild) LocalStuck() bool        { return f.stuck }
+func (f fakeBuild) Started() bool           { return !f.moved }
 func (f fakeBuild) Prompt(v string) string  { return "P " + v }
 
 func TestBuildWatch(t *testing.T) {
@@ -60,6 +62,7 @@ func TestBuildWatch(t *testing.T) {
 	check(t, "young", decideBuildWatch(cfg, now, BuildRecord{"TES-1", now.Unix() - 3600, "r"}, nil, g))
 	check(t, "pr found", decideBuildWatch(cfg, now, b, []string{"x", "Gemini/TES-1"}, g), "rm /d/runs/lab-build-TES-1", "rm /d/runs/lab-build-TES-1.retry", "outcome build bad=false ")
 	check(t, "prefix only reruns", decideBuildWatch(cfg, now, b, []string{"gemini/tes-10"}, g), rerun)
+	check(t, "ticket moved on", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", moved: true}), note("run9"))
 	check(t, "branch pushed", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", pushed: true}), note("run9"))
 	check(t, "held", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", held: true}), note("run9"))
 	if k := decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "codex", held: true})[0].(Try).Do.Key(); k != "dispatch codex TES-1 build" {

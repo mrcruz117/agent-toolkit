@@ -269,7 +269,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		r.w.alerts.outcome("review", bad, detail)
 		return true, !r.run(afterReview(c, a.PR, a.Round, res))
 	case StartArchive:
-		return try(r.vendor.startArchive()), false
+		return r.vendor.startArchive() == nil, false
 	case Outcome:
 		r.w.alerts.outcome(a.Kind, a.Bad, a.Detail)
 		return true, false

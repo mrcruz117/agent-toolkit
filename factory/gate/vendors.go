@@ -187,7 +187,7 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 	prompt := v.reviewPrompt(a)
 	ctx, cancel := context.WithTimeout(context.Background(), c.ReviewTimeout)
 	cmd := exec.CommandContext(ctx, c.Codex, "exec", "--skip-git-repo-check", "--cloud", "--env", c.CodexEnv, "--json", "-")
-	cmd.Env, cmd.Stdin = childEnv(c), strings.NewReader(prompt)
+	cmd.Env, cmd.Stdin, cmd.WaitDelay = childEnv(c), strings.NewReader(prompt), 10*time.Second
 	out, _ := cmd.Output()
 	cancel()
 	thread, answer, odd := codexOutput(out)
@@ -209,7 +209,7 @@ func (v Vendors) recover(thread string, start time.Time) string {
 	for time.Since(start) < c.ReviewTimeout {
 		ctx, cancel := context.WithTimeout(context.Background(), c.ReviewTimeout)
 		cmd := exec.CommandContext(ctx, c.Codex, "exec", "resume", "--skip-git-repo-check", "--cloud", "--json", thread, "-")
-		cmd.Env = childEnv(c)
+		cmd.Env, cmd.WaitDelay = childEnv(c), 10*time.Second
 		cmd.Stdin = strings.NewReader("The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands.\n")
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -231,7 +231,7 @@ func (v Vendors) reviewPrompt(a Review) string {
 	c, w := v.w.c, v.w
 	skill, _ := os.ReadFile(filepath.Join(c.Factory, "skills", "review", "SKILL.md"))
 	tbody, _ := w.issueText(a.Ticket)
-	sbody := ""
+	sbody := "none"
 	if spec := refAfter(c.Tracker, "spec:", tbody); spec != "" {
 		sbody, _ = w.issueText(spec)
 	}

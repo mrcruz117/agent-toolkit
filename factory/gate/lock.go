@@ -16,15 +16,19 @@ type lock struct{ dir string }
 
 func alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
 
-func takeLock(dir string, now time.Time, log func(string)) (*lock, bool) {
+func takeLock(dir string, now time.Time, log func(string)) (*lock, bool, string) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		b, _ := os.ReadFile(filepath.Join(dir, "pid"))
 		raw := strings.TrimSpace(string(b))
 		pid, _ := strconv.Atoi(raw)
 		st, err := os.Stat(dir)
 		old := err == nil && now.Sub(st.ModTime()) > lockStale
-		if raw != "" && alive(pid) && !old {
-			return nil, false
+		hung := ""
+		if raw != "" && alive(pid) {
+			if !old {
+				return nil, false, ""
+			}
+			hung = raw
 		}
 		if raw == "" {
 			raw = "unknown"
@@ -33,11 +37,13 @@ func takeLock(dir string, now time.Time, log func(string)) (*lock, bool) {
 		os.Remove(filepath.Join(dir, "pid"))
 		os.Remove(dir)
 		if os.Mkdir(dir, 0o755) != nil {
-			return nil, false
+			return nil, false, ""
 		}
+		os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+		return &lock{dir}, true, hung
 	}
 	os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
-	return &lock{dir}, true
+	return &lock{dir}, true, ""
 }
 
 func (l *lock) release() {

@@ -88,3 +88,13 @@ func TestAlertInstantAndOutcomes(t *testing.T) {
 		t.Errorf("loaded streak: %v", d)
 	}
 }
+
+func TestLinearAuthError(t *testing.T) {
+	e := &httpError{401, `{"errors":[{"message":"Authentication required, not authenticated","extensions":{"code":"AUTHENTICATION_ERROR"}}]}`}
+	if got := errClass("Linear", e); got != "Linear refused the gate (HTTP 401)" {
+		t.Errorf("class %q", got)
+	}
+	if got := e.Error(); got != "gh: Authentication required, not authenticated (HTTP 401)" {
+		t.Errorf("text %q", got)
+	}
+}
