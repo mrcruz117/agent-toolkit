@@ -72,8 +72,12 @@ func (v Vendors) dispatch(r *Runner, d Dispatch) (string, bool) {
 	}
 	if id == "" {
 		r.log(fmt.Sprintf("%s %s: %s dispatch failed, see %s.err", d.Ticket, d.What, d.Builder, f))
+		last := v.w.lastErrLine(d.Ticket, d.Builder)
+		v.w.alerts.surprise(d.Builder+" run could not start", fmt.Sprintf("%s %s: %s", d.Ticket, d.What, orNone(last)))
+		v.w.alerts.outcome("dispatch", true, d.Ticket+" "+d.What)
 		return "", false
 	}
+	v.w.alerts.outcome("dispatch", false, "")
 	r.log(fmt.Sprintf("%s %s: %s dispatched run=%s log=%s.log", d.Ticket, d.What, d.Builder, id, filepath.Base(f)))
 	return id, true
 }
@@ -134,6 +138,11 @@ func (v Vendors) codexStart(f string) string {
 }
 
 func codexEvents(b []byte) (thread, answer string) {
+	thread, answer, _ = codexOutput(b)
+	return thread, answer
+}
+
+func codexOutput(b []byte) (thread, answer string, odd int) {
 	var events []struct {
 		Type     string
 		ThreadID string `json:"thread_id"`
@@ -152,6 +161,7 @@ func codexEvents(b []byte) (thread, answer string) {
 			Item     struct{ Phase, Text string }
 		}
 		if json.Unmarshal(line, &e) != nil {
+			odd++
 			continue
 		}
 		events = append(events, e)
@@ -164,7 +174,7 @@ func codexEvents(b []byte) (thread, answer string) {
 			answer = e.Item.Text
 		}
 	}
-	return thread, strings.TrimRight(answer, "\n")
+	return thread, strings.TrimRight(answer, "\n"), odd
 }
 
 func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResult, bool) {
@@ -180,7 +190,10 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 	cmd.Env, cmd.Stdin = childEnv(c), strings.NewReader(prompt)
 	out, _ := cmd.Output()
 	cancel()
-	thread, answer := codexEvents(out)
+	thread, answer, odd := codexOutput(out)
+	if odd > 0 {
+		v.w.alerts.surprise("Codex sent output the gate could not read", fmt.Sprintf("Review of #%d: %d lines were not JSON.", a.PR.N, odd))
+	}
 	if answer == "" && thread != "" {
 		answer = v.recover(thread, start)
 	}

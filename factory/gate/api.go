@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -69,6 +70,14 @@ type GitHub struct {
 	hc    *http.Client
 	api   string
 	token func() string
+	onErr func(what string, err error)
+}
+
+func (g *GitHub) report(method, path string, err error) error {
+	if err != nil && g.onErr != nil {
+		g.onErr(method+" "+path, err)
+	}
+	return err
 }
 
 func newGitHub(api string, token func() string) *GitHub {
@@ -84,13 +93,17 @@ func (g *GitHub) headers(accept string) map[string]string {
 
 func (g *GitHub) Do(method, path string, in, out any) error {
 	_, err := send(g.hc, method, g.api+"/"+path, g.headers(""), in, out)
-	return err
+	return g.report(method, path, err)
 }
 
 func (g *GitHub) Raw(path string) (string, error) {
 	var s string
 	_, err := send(g.hc, "GET", g.api+"/"+path, g.headers("application/vnd.github.raw"), nil, &s)
-	return s, err
+	var he *httpError
+	if errors.As(err, &he) && he.Status == 404 {
+		return s, err
+	}
+	return s, g.report("GET", path, err)
 }
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
@@ -102,7 +115,7 @@ func pages[T any](g *GitHub, path string) ([]T, error) {
 		var page []T
 		h, err := send(g.hc, "GET", url, g.headers(""), nil, &page)
 		if err != nil {
-			return nil, err
+			return nil, g.report("GET", path, err)
 		}
 		all = append(all, page...)
 		url = ""
@@ -114,9 +127,10 @@ func pages[T any](g *GitHub, path string) ([]T, error) {
 }
 
 type Linear struct {
-	hc  *http.Client
-	url string
-	key string
+	hc    *http.Client
+	url   string
+	key   string
+	onErr func(what string, err error)
 }
 
 func newLinear(url, key string) *Linear {
@@ -124,6 +138,15 @@ func newLinear(url, key string) *Linear {
 }
 
 func (l *Linear) Query(q string, vars map[string]any, out any) error {
+	err := l.query(q, vars, out)
+	if err != nil && l.onErr != nil {
+		op, _, _ := strings.Cut(strings.TrimSpace(q), "{")
+		l.onErr(strings.TrimSpace(op), err)
+	}
+	return err
+}
+
+func (l *Linear) query(q string, vars map[string]any, out any) error {
 	if vars == nil {
 		vars = map[string]any{}
 	}

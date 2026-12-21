@@ -51,16 +51,21 @@ func factoryDir() string {
 
 func main() {
 	args := os.Args[1:]
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".factory")
+	if len(args) == 1 && args[0] == "watchdog" {
+		watchdog(dir)
+		return
+	}
 	dry := len(args) == 2 && args[0] == "--dry-run"
-	if dry {
+	status := len(args) == 2 && args[0] == "status"
+	if dry || status {
 		args = args[1:]
 	}
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: gate [--dry-run] <repo-name>")
+		fmt.Fprintln(os.Stderr, "usage: gate [--dry-run | status] <repo-name> | gate watchdog")
 		os.Exit(2)
 	}
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".factory")
 	name := args[0]
 	lg := logger{filepath.Join(dir, "factory-"+name+".log"), time.Now}
 	c, err := loadConfig(dir, factoryDir(), name)
@@ -70,8 +75,24 @@ func main() {
 		}
 		os.Exit(1)
 	}
+	if status {
+		ts := &tokenSource{c: c}
+		if err := ts.refresh(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		w := &World{c: c, gh: newGitHub(githubAPI, func() string { return ts.tok }), lin: newLinear("https://api.linear.app/graphql", c.LinearKey), now: time.Now}
+		if err := showStatus(w); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	logf := lg.line
 	var record []string
+	if !dry {
+		writeFile(heartbeatPath(dir, name), fmt.Sprintf("%d\n", time.Now().Unix()))
+	}
 	if dry {
 		logf = func(s string) { record = append(record, "log "+s) }
 	} else {
@@ -81,22 +102,45 @@ func main() {
 		}
 		defer l.release()
 	}
+	alertsPath := filepath.Join(dir, "alerts-"+name+".json")
+	prev, _ := os.ReadFile(alertsPath)
+	alerts := newAlerts(prev)
 	ts := &tokenSource{c: c}
 	refresh := func() bool {
 		if err := ts.refresh(); err != nil {
 			logf("token refresh failed")
 			fmt.Fprintln(os.Stderr, err)
+			alerts.apiError("GitHub", "token refresh", err)
 			return false
 		}
 		return true
 	}
+	lin := newLinear("https://api.linear.app/graphql", c.LinearKey)
+	flush := func(gh *GitHub) {
+		for _, d := range alerts.due(time.Now()) {
+			if dry {
+				record = append(record, "alert "+d[0]+": "+d[1])
+				continue
+			}
+			if postAlert(c, lin, gh, d[0], d[1]) {
+				alerts.sent(d[0], time.Now())
+			}
+		}
+		if !dry {
+			alerts.save(alertsPath)
+		}
+	}
 	if !refresh() {
+		flush(nil)
 		os.Exit(1)
 	}
-	w := &World{c: c, gh: newGitHub(githubAPI, func() string { return ts.tok }), lin: newLinear("https://api.linear.app/graphql", c.LinearKey), now: time.Now}
+	w := &World{c: c, gh: newGitHub(githubAPI, func() string { return ts.tok }), lin: newLinear("https://api.linear.app/graphql", c.LinearKey), now: time.Now, alerts: alerts}
+	w.gh.onErr = func(what string, err error) { alerts.apiError("GitHub", what, err) }
+	w.lin.onErr = func(what string, err error) { alerts.apiError("Linear", what, err) }
 	r := &Runner{w: w, log: logf, dry: dry, vendor: Vendors{w}, record: func(s string) { record = append(record, s) }}
 	r.review = func(a Review) (ReviewResult, bool) { return r.vendor.runReview(r, a, refresh) }
 	pass(r, refresh)
+	flush(w.gh)
 	if dry {
 		for _, s := range record {
 			fmt.Println(s)
@@ -121,7 +165,7 @@ func pass(r *Runner, refresh func() bool) {
 		if heads == nil {
 			heads = w.prHeads()
 		}
-		r.run(decideBuildWatch(c, w.now(), b, heads))
+		r.run(decideBuildWatch(c, w.now(), b, heads, liveBuild{w, b}))
 	}
 	prs, err := w.openPRs()
 	if err != nil {
@@ -140,4 +184,29 @@ func pass(r *Runner, refresh func() bool) {
 	}
 	r.run(decideArchive(c, w.archiveFacts()))
 	r.run(decideGeminiWaiting(c, w.now(), w.geminiWaitingLast()))
+}
+
+func postAlert(c Config, lin *Linear, gh *GitHub, cause, detail string) bool {
+	body := alertBody(c.Name, cause, detail)
+	if c.Tracker == "linear" && c.LinearTeam != "" {
+		var out struct {
+			Teams struct {
+				Nodes []struct {
+					Issues struct{ Nodes []struct{ ID string } }
+				}
+			}
+		}
+		err := lin.Query(`query($k: String!) { teams(filter: {key: {eq: $k}}) { nodes { issues(filter: {title: {eq: "usage"}}) { nodes { id } } } } }`, map[string]any{"k": c.LinearTeam}, &out)
+		if err == nil && len(out.Teams.Nodes) > 0 && len(out.Teams.Nodes[0].Issues.Nodes) > 0 {
+			var res struct{ CommentCreate struct{ Success bool } }
+			if lin.Query(`mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }`,
+				map[string]any{"i": map[string]string{"issueId": out.Teams.Nodes[0].Issues.Nodes[0].ID, "body": body}}, &res) == nil && res.CommentCreate.Success {
+				return true
+			}
+		}
+	}
+	if gh == nil {
+		return false
+	}
+	return gh.Do("POST", "repos/"+c.Repo+"/issues", map[string]string{"title": "gate alert: " + cause, "body": body}, nil) == nil
 }
