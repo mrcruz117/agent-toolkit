@@ -178,3 +178,10 @@ func TestRunnerVarsScoped(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchedLine(t *testing.T) {
+	got := dispatchedLine(Dispatch{Builder: "gemini", Ticket: "VEN-6", What: "#24 fix"}, "9541", "/d/runs/ventures-VEN-6-gemini-20261217-152256")
+	if want := "VEN-6 #24 fix: gemini dispatched run=9541 log=ventures-VEN-6-gemini-20261217-152256"; got != want {
+		t.Errorf("got %q", got)
+	}
+}

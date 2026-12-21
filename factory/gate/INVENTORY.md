@@ -49,7 +49,7 @@ lock → token → upkeep_to_linear → upkeep_report_check → pickup → build
 25. Codex: `codex exec --skip-git-repo-check --cloud --env CODEX_ENV --json -` without GH_TOKEN; wait ≤60 s for `"turn.started"` in `.log`, then kill; id = first `thread.started` thread_id.
 26. Gemini: cloud not held → `agy-remote.sh REPO prompt log` (GEMINI_MODEL, no GH_TOKEN). No id and `.err` has `resource_exhausted` → hold (`gemini-held-until` = next 00:05 America/Los_Angeles; log `gemini: daily cloud time used up; holding Gemini work until HH:MM TZ`). No id, held, local free → `agy-local.sh`.
 27. Local free = GEMINI_LOCAL=1 and tmux `-L factory-local ls` lines < GEMINI_LOCAL_MAX.
-28. No id → log `T WHAT: V dispatch failed, see <err path>`. Id → log `T WHAT: V dispatched run=ID log=<file>.log`.
+28. No id → log `T WHAT: V dispatch failed, see <err path>`. Id → log `T WHAT: V dispatched run=ID log=<file>` (the run file name without `.log`; archive.sh uses it as the remote session title).
 
 ### Build watch
 29. Each `runs/<name>-build-T` older than LIM: any PR (state all, first 100, unpaginated) whose head ref ends `/t` → delete the file.

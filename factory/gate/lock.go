@@ -24,6 +24,9 @@ func takeLock(dir string, now time.Time, log func(string)) (*lock, bool, string)
 		st, err := os.Stat(dir)
 		old := err == nil && now.Sub(st.ModTime()) > lockStale
 		hung := ""
+		if raw == "" && !old {
+			return nil, false, ""
+		}
 		if raw != "" && alive(pid) {
 			if !old {
 				return nil, false, ""

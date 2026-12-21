@@ -78,7 +78,7 @@ func (v Vendors) dispatch(r *Runner, d Dispatch) (string, bool) {
 		return "", false
 	}
 	v.w.alerts.outcome("dispatch", false, "")
-	r.log(fmt.Sprintf("%s %s: %s dispatched run=%s log=%s.log", d.Ticket, d.What, d.Builder, id, filepath.Base(f)))
+	r.log(dispatchedLine(d, id, f))
 	return id, true
 }
 
@@ -277,4 +277,8 @@ func (v Vendors) geminiWaiting() {
 	cmd := exec.Command(filepath.Join(c.Factory, "gate", "gemini-waiting.sh"), c.Name)
 	cmd.Env = childEnv(c)
 	cmd.Run()
+}
+
+func dispatchedLine(d Dispatch, id, f string) string {
+	return fmt.Sprintf("%s %s: %s dispatched run=%s log=%s", d.Ticket, d.What, d.Builder, id, filepath.Base(f))
 }
