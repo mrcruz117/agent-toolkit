@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -199,6 +200,15 @@ func pass(r *Runner, refresh func() bool) {
 
 func runPRs(r *Runner, prs []PR, refresh func() bool) {
 	w, c := r.w, r.w.c
+	slices.SortStableFunc(prs, func(a, b PR) int {
+		switch {
+		case a.next() == b.next():
+			return 0
+		case a.next():
+			return -1
+		}
+		return 1
+	})
 	var wg sync.WaitGroup
 	for range max(1, c.ReviewsAtOnce) {
 		wg.Go(func() {
@@ -217,7 +227,11 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 					r.record(fmt.Sprintf("# #%d %s<-%s %s %q %s", pr.N, pr.Base, pr.Head, st.State, st.Desc, st.At.UTC().Format(time.RFC3339)))
 				}
 				own := *r
+				own.updated = false
 				own.run(decidePR(c, w.now(), pr, lp))
+				if own.updated && pr.next() {
+					prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return !p.next() })
+				}
 			}
 		})
 	}

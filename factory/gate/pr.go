@@ -18,6 +18,8 @@ type PR struct {
 	Body   string
 }
 
+func (p PR) next() bool { return slices.Contains(p.Labels, "next") }
+
 type Status struct {
 	State string
 	At    time.Time

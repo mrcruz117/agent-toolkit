@@ -63,7 +63,7 @@ func renderStatus(out io.Writer, c Config, now time.Time, held bool, builds []Bu
 			tags = append(tags, "draft")
 		}
 		for _, l := range p.PR.Labels {
-			if l == "parked" || l == "owner-approve" || l == "rereview" {
+			if l == "parked" || l == "owner-approve" || l == "rereview" || l == "next" {
 				tags = append(tags, l)
 			}
 		}

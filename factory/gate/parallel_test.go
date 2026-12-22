@@ -91,3 +91,48 @@ func TestReviewCutOff(t *testing.T) {
 		t.Errorf("a verdict did not clear the count: %s", got)
 	}
 }
+
+func TestNextLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		behind int
+		want   string
+	}{
+		{"up to date", 0, "review 6, review 4, review 9, review 5"},
+		{"behind", 1, "update 6, update 4"},
+	} {
+		var did []string
+		f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+			switch {
+			case m == "GET" && (strings.HasSuffix(p, "/statuses") || strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews")):
+				return 200, "[]"
+			case strings.Contains(p, "/compare/"):
+				return 200, fmt.Sprintf(`{"behind_by":%d,"merge_base_commit":{"sha":"base1"}}`, tc.behind)
+			case strings.HasSuffix(p, "/update-branch"):
+				did = append(did, "update "+strings.Split(p, "/")[5])
+			case strings.HasPrefix(p, "/repos/own/lab/issues/"):
+				return 200, `{"number":1,"title":"t","body":"b"}`
+			}
+			return 200, "{}"
+		}}
+		r, _ := testRunner(t, f)
+		r.log = func(string) {}
+		r.w.c.Tracker, r.w.c.ReviewsAtOnce = "github", 2
+		r.review = func(a Review) (ReviewResult, bool) {
+			did = append(did, fmt.Sprintf("review %d", a.PR.N))
+			return ReviewResult{}, false
+		}
+		var prs []PR
+		for _, n := range []int{9, 6, 5, 4} {
+			pr := PR{N: n, SHA: fmt.Sprintf("%d%s", n, sha), Base: "dev", Head: fmt.Sprintf("b%d", n), Body: "Ticket: #1"}
+			if n%2 == 0 {
+				pr.Labels = []string{"next"}
+			}
+			prs = append(prs, pr)
+		}
+		runPRs(r, prs, func() bool { return true })
+		if got := strings.Join(did, ", "); got != tc.want {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+	}
+}

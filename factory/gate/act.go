@@ -19,6 +19,7 @@ type Runner struct {
 	lastErr string
 	vars    map[string]string
 	got     map[string]string
+	updated bool
 }
 
 func (r *Runner) run(as []Action) bool {
@@ -136,7 +137,9 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 	case Merge:
 		return try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/merge", repo, a.N), map[string]string{"merge_method": a.Method, "sha": a.SHA}, nil)), false
 	case UpdateBranch:
-		return try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/update-branch", repo, a.N), map[string]string{"expected_head_sha": a.SHA}, nil)), false
+		ok := try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/update-branch", repo, a.N), map[string]string{"expected_head_sha": a.SHA}, nil))
+		r.updated = r.updated || ok
+		return ok, false
 	case UpdateFailed:
 		return true, !r.run(decideUpdateFailed(c, a.PR, r.lastErr, &livePR{w: r.w, pr: a.PR}))
 	case ConflictIfUnmergeable:
