@@ -26,6 +26,8 @@ type Config struct {
 	LinearTeam       string
 	MaxRounds        int
 	ReviewTimeout    time.Duration
+	ReviewRetry      time.Duration
+	ReviewsAtOnce    int
 	StalePending     time.Duration
 	ErrorRetry       time.Duration
 	BuilderTimeout   time.Duration
@@ -114,6 +116,8 @@ func loadConfig(dir, factory, name string) (Config, error) {
 		LinearTeam:       env["LINEAR_TEAM"],
 		MaxRounds:        num("MAX_ROUNDS", 3),
 		ReviewTimeout:    secs("REVIEW_TIMEOUT", 1800),
+		ReviewRetry:      secs("REVIEW_RETRY_TIMEOUT", 1800),
+		ReviewsAtOnce:    max(1, num("REVIEWS_AT_ONCE", 1)),
 		StalePending:     secs("STALE_PENDING", 3600),
 		ErrorRetry:       secs("ERROR_RETRY", 600),
 		BuilderTimeout:   secs("BUILDER_TIMEOUT", 3600),

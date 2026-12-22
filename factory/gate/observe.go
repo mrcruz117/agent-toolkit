@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
 type World struct {
+	mu     sync.Mutex
 	c      Config
 	gh     *GitHub
 	lin    *Linear
