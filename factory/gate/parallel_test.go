@@ -58,3 +58,36 @@ echo '{"type":"item.completed","item":{"phase":"final_answer","text":"VERDICT: P
 		t.Errorf("logs:\n%s", strings.Join(logs, "\n"))
 	}
 }
+
+func TestReviewCutOff(t *testing.T) {
+	r, _ := testRunner(t, &fakeAPI{reply: func(m, p, b string) (int, string) {
+		if m == "GET" && (strings.HasSuffix(p, "/reviews") || strings.HasSuffix(p, "/comments")) {
+			return 200, "[]"
+		}
+		return 200, "{}"
+	}})
+	codex := filepath.Join(r.w.c.Dir, "codex")
+	os.WriteFile(codex, []byte("#!/bin/bash\necho '{\"type\":\"thread.started\",\"thread_id\":\"th\"}'\nexec sleep 30\n"), 0o755)
+	r.w.c.Codex, r.w.c.ReviewTimeout, r.w.c.ReviewRetry = codex, time.Second, 2*time.Second
+	var logs []string
+	r.log = func(s string) { logs = append(logs, s) }
+	r.review = func(a Review) (ReviewResult, bool) { return r.vendor.runReview(r, a, func() bool { return true }) }
+	r.w.mu.Lock()
+	defer r.w.mu.Unlock()
+	r.run([]Action{Review{feat, "TES-1", 1}})
+	if s, _ := readStamped(r.w.c.cutFile(7)); s.N != 1 || strings.Contains(strings.Join(logs, "\n"), "parked") {
+		t.Fatalf("first cut-off: %+v\n%s", s, strings.Join(logs, "\n"))
+	}
+	start := time.Now()
+	r.run([]Action{Review{feat, "TES-1", 1}})
+	if d := time.Since(start); d < 2*time.Second {
+		t.Errorf("retry had only %v", d)
+	}
+	if _, ok := readStamped(r.w.c.cutFile(7)); ok || logs[len(logs)-1] != "#7 parked: review cut off twice" {
+		t.Errorf("second cut-off:\n%s", strings.Join(logs, "\n"))
+	}
+	got := keys(afterReview(r.w.c, feat, 1, ReviewResult{Answer: "VERDICT: FAIL", Cuts: 1})...)
+	if !strings.Contains(got, "rm "+r.w.c.cutFile(7)) {
+		t.Errorf("a verdict did not clear the count: %s", got)
+	}
+}

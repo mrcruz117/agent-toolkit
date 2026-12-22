@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 func refRE(tracker string) string {
@@ -136,6 +137,8 @@ type ReviewResult struct {
 	Answer  string
 	Seconds int64
 	Skill   string
+	Cuts    int
+	CutOff  bool
 }
 
 type PostReview struct {
@@ -160,6 +163,9 @@ func afterReview(c Config, pr PR, round int, r ReviewResult) []Action {
 		Log{fmt.Sprintf("#%d review end %s %ds %s", pr.N, short(pr.SHA), r.Seconds, shown)},
 		Log{fmt.Sprintf("#%d review meta %s thread=%s skill=%s", pr.N, short(pr.SHA), r.Thread, r.Skill)},
 	}
+	if r.Cuts > 0 && !r.CutOff && answer != noAnswer {
+		out = append(out, RemoveFile{c.cutFile(pr.N)})
+	}
 	switch verdict {
 	case "VERDICT: PASS":
 		return append(out, Try{Do: SetStatus{pr.SHA, "success", "PASS"}, Then: []Action{Land{pr, true}}})
@@ -170,5 +176,16 @@ func afterReview(c Config, pr PR, round int, r ReviewResult) []Action {
 		}
 		return out
 	}
-	return append(out, SetStatus{pr.SHA, "error", "No verdict on the last line"})
+	out = append(out, SetStatus{pr.SHA, "error", "No verdict on the last line"})
+	if !r.CutOff {
+		return out
+	}
+	if r.Cuts == 0 {
+		return append(out, WriteFile{c.cutFile(pr.N), pr.SHA + " 1\n"})
+	}
+	return append(out,
+		AddLabel{pr.N, "parked"},
+		Comment{pr.N, fmt.Sprintf("**Codex review** stopped: it was cut off at the time limit twice (%d, then %d minutes). Labelled parked for the coordinator; remove the label to review it again.", int(c.ReviewTimeout/time.Minute), int(c.ReviewRetry/time.Minute))},
+		Log{fmt.Sprintf("#%d parked: review cut off twice", pr.N)},
+		RemoveFile{c.cutFile(pr.N)})
 }

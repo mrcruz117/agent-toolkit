@@ -5,7 +5,7 @@ Source: `factory.sh` at a508c6b (main) plus `gemini_waiting` from `experiments`.
 
 ## Config
 - Env file `~/.factory/<name>.env`: `KEY=value` lines, values may be quoted. Required: REPO, INTEGRATION, DEFAULT, APP_ID, CODEX_ENV, APP_SLUG. LINEAR_API_KEY required when TRACKER=linear.
-- Defaults: MAX_ROUNDS 3, CODEX `codex`, REVIEW_TIMEOUT 1800, REVIEWS_AT_ONCE 1 (above 1: that many Codex reviews run side by side, everything else stays one at a time, and a PR behind `I` is updated and reviewed again instead of merged), STALE_PENDING 3600, ERROR_RETRY 600, TRACKER github, BUILDER_TIMEOUT 3600, GEMINI_LOCAL_MAX 2, TMUX_BIN `/opt/homebrew/bin/tmux`, GEMINI_MODEL `gemini-4-neon-high`, UPKEEP_REPORT_WAIT 14400, GEMINI_WATCH_EVERY 600.
+- Defaults: MAX_ROUNDS 3, CODEX `codex`, REVIEW_TIMEOUT 1800, REVIEW_RETRY_TIMEOUT 1800 (the limit after a review was cut off; cut off again: parked with a comment, not counted as a failed round), REVIEWS_AT_ONCE 1 (above 1: that many Codex reviews run side by side, everything else stays one at a time, and a PR behind `I` is updated and reviewed again instead of merged), STALE_PENDING 3600, ERROR_RETRY 600, TRACKER github, BUILDER_TIMEOUT 3600, GEMINI_LOCAL_MAX 2, TMUX_BIN `/opt/homebrew/bin/tmux`, GEMINI_MODEL `gemini-4-neon-high`, UPKEEP_REPORT_WAIT 14400, GEMINI_WATCH_EVERY 600.
 - Unknown TRACKER → log `unknown tracker X`, exit 1.
 - PROTECTED `^(\.claude/skills/|\.agents/skills/)`, WORKFLOWS `^\.github/workflows/`.
 - Ticket ref regex: github `#[0-9]+`, linear `[A-Z][A-Z0-9]*-[0-9]+`. `ref_after(P, text)` = first match of `P\s*REF` (case-insensitive), upper-cased.

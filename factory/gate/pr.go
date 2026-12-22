@@ -59,6 +59,7 @@ var (
 func (c Config) runs(name string) string { return filepath.Join(c.Dir, "runs", name) }
 func (c Config) waitFile(n int) string   { return c.runs(fmt.Sprintf("%s-pr%d.wait", c.Name, n)) }
 func (c Config) fixFile(n int) string    { return c.runs(fmt.Sprintf("%s-pr%d.fix", c.Name, n)) }
+func (c Config) cutFile(n int) string    { return c.runs(fmt.Sprintf("%s-pr%d.cut", c.Name, n)) }
 func (c Config) triesFile(n int) string {
 	return filepath.Join(c.Dir, fmt.Sprintf("factory-%s.update-%d", c.Name, n))
 }
