@@ -97,7 +97,7 @@ Review:
 
 Land:
 59. Files touch WORKFLOWS and OWNER's latest non-COMMENTED review on S isn't APPROVED → without ask: nothing. With ask: create label owner-approve if missing (desc `Workflow change: owner approves before merge`), add it, comment `**Codex review** passed. Workflow changes need the owner's approval: @OWNER, approve this PR to merge it.`, log `#N awaiting owner approval`.
-60. Else squash-merge at S → log `#N merged (squash) s7`, touch `archive-due`, delete head branch if same repo and not I/D.
+60. Else squash-merge at S → log `#N merged (squash) s7`, touch `archive-due`, then, if the head branch is in the same repo and not I/D: point every open PR based on it at I (log `#M now based on I (was BRANCH)`) and delete it. If listing or moving any fails, keep it and log `#N branch BRANCH kept: moving the PRs based on it failed`.
 61. Merge fails → log `#N merge failed s7`; mergeable false → conflict.
 
 Conflict:

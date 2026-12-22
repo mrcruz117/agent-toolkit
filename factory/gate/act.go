@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -164,6 +165,17 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 			return true, false
 		}
 		if ref := pr.Head.Ref; ref != "" && ref != c.Integration && ref != c.Default {
+			stacked, err := pages[struct{ Number int }](gh, fmt.Sprintf("%s/pulls?state=open&per_page=100&base=%s", repo, url.QueryEscape(ref)))
+			for _, s := range stacked {
+				if err = gh.Do("PATCH", fmt.Sprintf("%s/pulls/%d", repo, s.Number), map[string]string{"base": c.Integration}, nil); err != nil {
+					break
+				}
+				r.log(fmt.Sprintf("#%d now based on %s (was %s)", s.Number, c.Integration, ref))
+			}
+			if err != nil {
+				r.log(fmt.Sprintf("#%d branch %s kept: moving the PRs based on it failed", a.N, ref))
+				return try(err), false
+			}
 			try(gh.Do("DELETE", fmt.Sprintf("%s/git/refs/heads/%s", repo, ref), nil, nil))
 		}
 		return true, false
