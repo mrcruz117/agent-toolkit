@@ -185,17 +185,19 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 		Log{fmt.Sprintf("#%d review start round %d %s ticket %s", a.PR.N, a.Round, short(a.PR.SHA), a.Ticket)},
 	})
 	prompt := v.reviewPrompt(a)
+	v.w.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), c.ReviewTimeout)
 	cmd := exec.CommandContext(ctx, c.Codex, "exec", "--skip-git-repo-check", "--cloud", "--env", c.CodexEnv, "--json", "-")
 	cmd.Env, cmd.Stdin, cmd.WaitDelay = childEnv(c), strings.NewReader(prompt), 10*time.Second
 	out, _ := cmd.Output()
 	cancel()
 	thread, answer, odd := codexOutput(out)
-	if odd > 0 {
-		v.w.alerts.surprise("Codex sent output the gate could not read", fmt.Sprintf("Review of #%d: %d lines were not JSON.", a.PR.N, odd))
-	}
 	if answer == "" && thread != "" {
 		answer = v.recover(thread, start)
+	}
+	v.w.mu.Lock()
+	if odd > 0 {
+		v.w.alerts.surprise("Codex sent output the gate could not read", fmt.Sprintf("Review of #%d: %d lines were not JSON.", a.PR.N, odd))
 	}
 	if !refresh() {
 		return ReviewResult{}, false

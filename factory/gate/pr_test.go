@@ -216,6 +216,11 @@ func TestLand(t *testing.T) {
 		"comment #7 **Codex review** passed. Workflow changes need the owner's approval: @own, approve this PR to merge it.",
 		"log #7 awaiting owner approval")
 	check(t, "workflow approved", decideLand(cfg, feat, false, fakePR{files: []string{".github/workflows/ci.yml"}, ownerOK: true}), merge)
+	two := cfg
+	two.ReviewsAtOnce = 2
+	check(t, "two at once, up to date", decideLand(two, feat, true, fakePR{files: []string{"a"}}), merge)
+	check(t, "two at once, dev moved", decideLand(two, feat, true, fakePR{files: []string{"a"}, behind: 1}),
+		"update-branch #7 abcdef0 ? [rm /d/factory-lab.update-7; log #7 updated from dev (was 1 behind)] : [update-failed #7 ]")
 	check(t, "files fail", decideLand(cfg, feat, false, fakePR{filesErr: true}), merge)
 }
 

@@ -177,14 +177,7 @@ func reviewPath(c Config, pr PR, st Status, f PRFacts) []Action {
 		}
 	}
 	if behind, _ := f.Behind(); behind > 0 {
-		return []Action{Try{
-			Do: UpdateBranch{pr.N, pr.SHA},
-			Then: []Action{
-				RemoveFile{c.triesFile(pr.N)},
-				Log{fmt.Sprintf("#%d updated from %s (was %d behind)", pr.N, c.Integration, behind)},
-			},
-			Else: []Action{UpdateFailed{PR: pr}},
-		}}
+		return updateBranch(c, pr, behind)
 	}
 	out := []Action{RemoveFile{c.triesFile(pr.N)}}
 	if park := parkIfSpent(c, pr, f); park != nil {
@@ -195,6 +188,17 @@ func reviewPath(c Config, pr PR, st Status, f PRFacts) []Action {
 		return out
 	}
 	return append(out, Review{pr, ticket, rounds + 1})
+}
+
+func updateBranch(c Config, pr PR, behind int) []Action {
+	return []Action{Try{
+		Do: UpdateBranch{pr.N, pr.SHA},
+		Then: []Action{
+			RemoveFile{c.triesFile(pr.N)},
+			Log{fmt.Sprintf("#%d updated from %s (was %d behind)", pr.N, c.Integration, behind)},
+		},
+		Else: []Action{UpdateFailed{PR: pr}},
+	}}
 }
 
 func decideUpdateFailed(c Config, pr PR, errText string, f PRFacts) []Action {
@@ -326,6 +330,15 @@ func decideLand(c Config, pr PR, ask bool, f PRFacts) []Action {
 			AddLabel{pr.N, "owner-approve"},
 			Comment{pr.N, fmt.Sprintf("**Codex review** passed. Workflow changes need the owner's approval: @%s, approve this PR to merge it.", c.Owner())},
 			Log{fmt.Sprintf("#%d awaiting owner approval", pr.N)},
+		}
+	}
+	if c.ReviewsAtOnce > 1 {
+		behind, ok := f.Behind()
+		if !ok {
+			return nil
+		}
+		if behind > 0 {
+			return updateBranch(c, pr, behind)
 		}
 	}
 	return []Action{Try{
