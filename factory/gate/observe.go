@@ -232,9 +232,10 @@ func (p *livePR) Ticket() (string, bool) {
 	if p.ticket == nil {
 		ref := ticketRef(p.w.c.Tracker, p.pr.Body)
 		p.ticket = &ref
-		if ref != "" {
-			text, ok := p.w.issueText(ref)
-			p.ticketOK = ok && text != ""
+		p.ticketOK = ref != ""
+		for _, r := range ticketRefs(p.w.c.Tracker, p.pr.Body) {
+			text, ok := p.w.issueText(r)
+			p.ticketOK = p.ticketOK && ok && text != ""
 		}
 	}
 	return *p.ticket, p.ticketOK

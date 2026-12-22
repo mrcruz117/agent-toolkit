@@ -73,7 +73,7 @@ lock → token → upkeep_to_linear → upkeep_report_check → pickup → build
 Review path:
 42. Files touch PROTECTED → status failure `Touches protected paths`; comment `**Codex review** skipped: this PR touches skills. Only the owner changes those, through setup.sh.`; log `#N protected paths`.
 43. AGENTS.md or CLAUDE.md factory block (`<!-- factory:start -->`…`<!-- factory:end -->`) differs between merge base and S → status failure `Changes the factory block`; comment `**Codex review** skipped: this PR changes the factory block in F. Only setup.sh changes the factory block.`; log `#N factory block changed`.
-44. No ticket (ref after `closes|fixes|resolves|ticket:` that the tracker can read) → if desc already `No linked ticket` nothing; else status error `No linked ticket`; comment ``**Codex review** skipped: no linked ticket. Add `Ticket: <issue>` to the PR body.``; log `#N no ticket`.
+44. No ticket (ref after `closes|fixes|resolves|ticket:` that the tracker can read; every ref on further `Ticket:` lines or listed after it must be readable too, and all of them with their specs go to the reviewer) → if desc already `No linked ticket` nothing; else status error `No linked ticket`; comment ``**Codex review** skipped: no linked ticket. Add `Ticket: <issue>` to the PR body.``; log `#N no ticket`.
 45. Behind I → update-branch (expected_head_sha S): ok → clear `factory-<name>.update-N`, log `#N updated from I (was K behind)`; conflict text or mergeable false → clear, conflict; else count per sha in `.update-N`, log `#N update from I failed (k): <err one line>`, at k≥3 status error `Cannot update from I; see the gate log`. Stop.
 46. Up to date → clear `.update-N`; park if spent (stop); review round = fail_rounds+1.
 
