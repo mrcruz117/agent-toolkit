@@ -103,15 +103,24 @@ type BuildFacts interface {
 	BranchPushed() bool
 	Held() bool
 	LocalStuck() bool
+	Unfinished(run string) string
 	Started() bool
 	Prompt(builder string) string
 }
 
 func (c Config) retryFile(t string) string { return c.buildFile(t) + ".retry" }
 
+const localSaveTime = 2 * time.Minute
+
 func decideBuildWatch(c Config, now time.Time, b BuildRecord, heads []string, f BuildFacts) []Action {
-	lim := int64(c.BuilderTimeout / time.Second)
-	if now.Unix()-b.At <= lim {
+	lim := func(b BuildRecord) int64 {
+		wait := c.BuilderTimeout
+		if strings.HasPrefix(b.Run, "local-") {
+			wait += localSaveTime
+		}
+		return int64(wait / time.Second)
+	}
+	if now.Unix()-b.At <= lim(b) {
 		return nil
 	}
 	clear := []Action{RemoveFile{c.buildFile(b.Ticket)}, RemoveFile{c.retryFile(b.Ticket)}}
@@ -122,7 +131,7 @@ func decideBuildWatch(c Config, now time.Time, b BuildRecord, heads []string, f 
 		}
 	}
 	retry, retried := f.Retry()
-	if retried && now.Unix()-retry.At <= lim {
+	if retried && now.Unix()-retry.At <= lim(retry) {
 		return nil
 	}
 	run := b.Run
@@ -130,8 +139,12 @@ func decideBuildWatch(c Config, now time.Time, b BuildRecord, heads []string, f 
 		run = retry.Run
 	}
 	mins := int(c.BuilderTimeout / time.Minute)
+	saved := ""
+	if branch := f.Unfinished(run); branch != "" {
+		saved = fmt.Sprintf(" Its unfinished work is on branch %s.", branch)
+	}
 	note := Try{
-		Do:   LinearComment{b.Ticket, fmt.Sprintf("The gate build run %s opened no PR within %d minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry.", run, mins)},
+		Do:   LinearComment{b.Ticket, fmt.Sprintf("The gate build run %s opened no PR within %d minutes. It may have stopped with STUCK; check the run in Antigravity. Move this back to the ready state to retry.%s", run, mins, saved)},
 		Then: append([]Action{Log{fmt.Sprintf("%s build: no PR after %dm, ticket told", b.Ticket, mins)}}, append(clear, Outcome{"build", true, b.Ticket + " run " + run})...),
 	}
 	if retried {
@@ -146,7 +159,7 @@ func decideBuildWatch(c Config, now time.Time, b BuildRecord, heads []string, f 
 		Then: []Action{
 			RecordBuild{c.retryFile(b.Ticket)},
 			Log{fmt.Sprintf("%s build: no PR after %dm, started again", b.Ticket, mins)},
-			comment(b.Ticket, fmt.Sprintf("The gate build run %s opened no PR within %d minutes, so the gate started it once more, run {run}.", b.Run, mins)),
+			comment(b.Ticket, fmt.Sprintf("The gate build run %s opened no PR within %d minutes, so the gate started it once more, run {run}.%s", b.Run, mins, saved)),
 		},
 		Else: []Action{note},
 	}}
