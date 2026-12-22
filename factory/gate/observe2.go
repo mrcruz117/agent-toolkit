@@ -376,6 +376,13 @@ func (l liveBuild) LocalStuck() bool {
 	return false
 }
 
+func (l liveBuild) Unfinished(run string) string {
+	if !strings.HasPrefix(run, "local-") {
+		return ""
+	}
+	return readTrim(filepath.Join(l.w.c.Dir, "local", run, "saved"))
+}
+
 func (l liveBuild) Started() bool {
 	var out struct {
 		Issue *struct{ State struct{ Type string } }

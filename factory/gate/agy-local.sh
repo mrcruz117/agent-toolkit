@@ -7,6 +7,7 @@ AGY=${AGY:-$HOME/.local/bin/agy}
 T=${TMUX_BIN:-/opt/homebrew/bin/tmux}
 id=local-$(date +%Y%m%d-%H%M%S)-$$
 work=$HOME/.factory/local/$id
+branch=unfinished/$(basename "$3" .log)
 mkdir -p "$work"
 cp "$2" "$work/prompt"
 cat > "$work/run.sh" <<EOF
@@ -20,7 +21,16 @@ kids() { local c; for c in \$(pgrep -P "\$1"); do echo "\$c"; kids "\$c"; done; 
 limit=\$!
 { gh repo clone "$1" repo -- --quiet && cd repo &&
   "$AGY" -p "\$(cat ../prompt)" --dangerously-skip-permissions --log-file "$work/agy.log"; echo "exit \$?"; } > "$3" 2>&1
-if [ -e "$work/capped" ]; then echo "stopped at the time limit" >> "$3"; wait \$limit
+save() {
+  cd "$work/repo" 2>/dev/null || return 0
+  rm -f .git/index.lock
+  if [ -n "\$(git status --porcelain)" ]; then git add -A && git commit -q --no-verify -m "Unfinished: stopped at the time limit" || return 1; fi
+  [ -n "\$(git branch -r --contains HEAD)" ] && return 0
+  git push -q --no-verify origin "HEAD:refs/heads/$branch" && echo "$branch" > "$work/saved" && echo "unfinished work saved to $branch"
+}
+if [ -e "$work/capped" ]; then
+  echo "stopped at the time limit" >> "$3"; wait \$limit
+  save >> "$3" 2>&1 || { echo "could not save the unfinished work; it is in $work/repo" >> "$3"; exit 1; }
 else kill \$(kids \$limit) \$limit 2>/dev/null; fi
 cd "$work" && rm -rf repo
 EOF

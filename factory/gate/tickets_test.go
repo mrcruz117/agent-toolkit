@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -36,6 +37,7 @@ type fakeBuild struct {
 	pushed, held bool
 	stuck        bool
 	moved        bool
+	saved        map[string]string
 }
 
 func (f fakeBuild) Retry() (BuildRecord, bool) {
@@ -44,12 +46,13 @@ func (f fakeBuild) Retry() (BuildRecord, bool) {
 	}
 	return *f.retry, true
 }
-func (f fakeBuild) Builder() (string, bool) { return f.builder, f.builder != "" }
-func (f fakeBuild) BranchPushed() bool      { return f.pushed }
-func (f fakeBuild) Held() bool              { return f.held }
-func (f fakeBuild) LocalStuck() bool        { return f.stuck }
-func (f fakeBuild) Started() bool           { return !f.moved }
-func (f fakeBuild) Prompt(v string) string  { return "P " + v }
+func (f fakeBuild) Builder() (string, bool)      { return f.builder, f.builder != "" }
+func (f fakeBuild) BranchPushed() bool           { return f.pushed }
+func (f fakeBuild) Held() bool                   { return f.held }
+func (f fakeBuild) LocalStuck() bool             { return f.stuck }
+func (f fakeBuild) Unfinished(run string) string { return f.saved[run] }
+func (f fakeBuild) Started() bool                { return !f.moved }
+func (f fakeBuild) Prompt(v string) string       { return "P " + v }
 
 func TestBuildWatch(t *testing.T) {
 	b := BuildRecord{"TES-1", now.Unix() - 3601, "run9"}
@@ -72,6 +75,13 @@ func TestBuildWatch(t *testing.T) {
 	check(t, "no builder", decideBuildWatch(cfg, now, b, nil, fakeBuild{}), note("run9"))
 	check(t, "retry running", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", retry: &BuildRecord{At: now.Unix() - 3600, Run: "run10"}}))
 	check(t, "retry failed too", decideBuildWatch(cfg, now, b, nil, fakeBuild{builder: "gemini", retry: &BuildRecord{At: now.Unix() - 3601, Run: "run10"}}), note("run10"))
+	local := BuildRecord{"TES-1", now.Unix() - 3720, "local-1"}
+	saved := map[string]string{"local-1": "unfinished/x"}
+	check(t, "local run still saving", decideBuildWatch(cfg, now, local, nil, fakeBuild{builder: "gemini", held: true}))
+	local.At--
+	withBranch := strings.Replace(note("local-1"), "to retry. ?", "to retry. Its unfinished work is on branch unfinished/x. ?", 1)
+	check(t, "unfinished work named", decideBuildWatch(cfg, now, local, nil, fakeBuild{builder: "gemini", held: true, saved: saved}), withBranch)
+	check(t, "local run saved nothing", decideBuildWatch(cfg, now, local, nil, fakeBuild{builder: "gemini", held: true}), note("local-1"))
 }
 
 func TestArchive(t *testing.T) {
