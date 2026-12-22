@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -166,6 +167,8 @@ func run() int {
 
 func pass(r *Runner, refresh func() bool) {
 	w, c := r.w, r.w.c
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if f, ok := w.upkeepFacts(); ok {
 		r.run(decideUpkeep(c, f))
 	}
@@ -187,19 +190,38 @@ func pass(r *Runner, refresh func() bool) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339), "open PRs:", err)
 	}
-	for _, pr := range prs {
-		if !refresh() {
-			break
-		}
-		lp := &livePR{w: w, pr: pr}
-		if r.dry {
-			st, _ := lp.Status()
-			r.record(fmt.Sprintf("# #%d %s<-%s %s %q %s", pr.N, pr.Base, pr.Head, st.State, st.Desc, st.At.UTC().Format(time.RFC3339)))
-		}
-		r.run(decidePR(c, w.now(), pr, lp))
-	}
+	w.mu.Unlock()
+	runPRs(r, prs, refresh)
+	w.mu.Lock()
 	r.run(decideArchive(c, w.archiveFacts()))
 	r.run(decideGeminiWaiting(c, w.now(), w.geminiWaitingLast()))
+}
+
+func runPRs(r *Runner, prs []PR, refresh func() bool) {
+	w, c := r.w, r.w.c
+	var wg sync.WaitGroup
+	for range max(1, c.ReviewsAtOnce) {
+		wg.Go(func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			for len(prs) > 0 {
+				pr := prs[0]
+				prs = prs[1:]
+				if !refresh() {
+					prs = nil
+					return
+				}
+				lp := &livePR{w: w, pr: pr}
+				if r.dry {
+					st, _ := lp.Status()
+					r.record(fmt.Sprintf("# #%d %s<-%s %s %q %s", pr.N, pr.Base, pr.Head, st.State, st.Desc, st.At.UTC().Format(time.RFC3339)))
+				}
+				own := *r
+				own.run(decidePR(c, w.now(), pr, lp))
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func postAlert(c Config, lin *Linear, gh *GitHub, cause, detail string) bool {

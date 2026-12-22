@@ -180,34 +180,42 @@ func codexOutput(b []byte) (thread, answer string, odd int) {
 func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResult, bool) {
 	c := v.w.c
 	start := time.Now()
+	limit := c.ReviewTimeout
+	cut, _ := readStamped(c.cutFile(a.PR.N))
+	if cut.N > 0 {
+		limit = c.ReviewRetry
+	}
 	r.run([]Action{
 		SetStatus{a.PR.SHA, "pending", "Codex is reviewing"},
 		Log{fmt.Sprintf("#%d review start round %d %s ticket %s", a.PR.N, a.Round, short(a.PR.SHA), a.Ticket)},
 	})
 	prompt := v.reviewPrompt(a)
-	ctx, cancel := context.WithTimeout(context.Background(), c.ReviewTimeout)
+	v.w.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	cmd := exec.CommandContext(ctx, c.Codex, "exec", "--skip-git-repo-check", "--cloud", "--env", c.CodexEnv, "--json", "-")
 	cmd.Env, cmd.Stdin, cmd.WaitDelay = childEnv(c), strings.NewReader(prompt), 10*time.Second
 	out, _ := cmd.Output()
 	cancel()
 	thread, answer, odd := codexOutput(out)
+	if answer == "" && thread != "" {
+		answer = v.recover(thread, start, limit)
+	}
+	cutOff := answer == "" && time.Since(start) >= limit
+	v.w.mu.Lock()
 	if odd > 0 {
 		v.w.alerts.surprise("Codex sent output the gate could not read", fmt.Sprintf("Review of #%d: %d lines were not JSON.", a.PR.N, odd))
-	}
-	if answer == "" && thread != "" {
-		answer = v.recover(thread, start)
 	}
 	if !refresh() {
 		return ReviewResult{}, false
 	}
-	return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash()}, true
+	return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash(), Cuts: cut.N, CutOff: cutOff}, true
 }
 
-func (v Vendors) recover(thread string, start time.Time) string {
+func (v Vendors) recover(thread string, start time.Time, limit time.Duration) string {
 	c := v.w.c
 	errPath := c.runs(c.Name + "-recover.err")
-	for time.Since(start) < c.ReviewTimeout {
-		ctx, cancel := context.WithTimeout(context.Background(), c.ReviewTimeout)
+	for time.Since(start) < limit {
+		ctx, cancel := context.WithTimeout(context.Background(), limit-time.Since(start))
 		cmd := exec.CommandContext(ctx, c.Codex, "exec", "resume", "--skip-git-repo-check", "--cloud", "--json", thread, "-")
 		cmd.Env, cmd.WaitDelay = childEnv(c), 10*time.Second
 		cmd.Stdin = strings.NewReader("The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands.\n")
