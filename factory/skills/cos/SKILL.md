@@ -21,7 +21,8 @@ No notes. State = tracker, PRs, branches, threads. Rebuild on every wake.
 - Feature's last ticket merged → thread: read `verify/SKILL.md`, follow it
 
 ## Always on
-Queue empty → `health` tickets, one at a time.
+Keep one `health` ticket moving.
+Parked upkeep PRs are yours too.
 
 ## Delegate
 - Builder: gemini by default; claude for unclear or design-heavy work. Unsure → your judgment.

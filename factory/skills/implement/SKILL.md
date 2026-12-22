@@ -8,7 +8,7 @@ You own one ticket from start to merge. The ticket in the tracker is the contrac
 
 ## Build
 - Explore the code, then decide how. Stay inside the ticket's scope.
-- Tests prove the desired behavior and fail without your change.
+- Fewest tests that fail without your change. Delete obsolete ones.
 - New behavior logs at its boundaries through the repo's existing logging.
 
 ## Prove it
