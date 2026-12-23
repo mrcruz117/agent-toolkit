@@ -200,15 +200,16 @@ func pass(r *Runner, refresh func() bool) {
 
 func runPRs(r *Runner, prs []PR, refresh func() bool) {
 	w, c := r.w, r.w.c
-	slices.SortStableFunc(prs, func(a, b PR) int {
+	rank := func(p PR) int {
 		switch {
-		case a.next() == b.next():
+		case c.bumped(p.N):
 			return 0
-		case a.next():
-			return -1
+		case p.next():
+			return 1
 		}
-		return 1
-	})
+		return 2
+	}
+	slices.SortStableFunc(prs, func(a, b PR) int { return rank(a) - rank(b) })
 	var wg sync.WaitGroup
 	for range max(1, c.ReviewsAtOnce) {
 		wg.Go(func() {
@@ -228,9 +229,23 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 				}
 				own := *r
 				own.updated = false
+				again := c.bumped(pr.N)
+				if again {
+					w.reviewAgain(pr.N, true)
+				}
 				own.run(decidePR(c, w.now(), pr, lp))
+				if again {
+					w.reviewAgain(pr.N, false)
+				}
+				if own.updated && c.bumped(pr.N) {
+					if sha := w.headAfter(pr); sha != "" {
+						pr.SHA = sha
+						prs = append([]PR{pr}, prs...)
+						continue
+					}
+				}
 				if own.updated && pr.next() {
-					prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return !p.next() })
+					prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return rank(p) == 2 })
 				}
 			}
 		})

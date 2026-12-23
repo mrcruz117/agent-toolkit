@@ -149,6 +149,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		}
 		return true, false
 	case Land:
+		r.w.waitForAgain(a.PR.N, r.log)
 		return true, !r.run(decideLand(c, a.PR, a.Ask, &livePR{w: r.w, pr: a.PR}))
 	case Redispatch:
 		return true, !r.run(decideRedispatch(c, r.w.now(), a.PR, a.Task, &livePR{w: r.w, pr: a.PR}, r.w.builderPrompt))
@@ -282,6 +283,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 			r.w.alerts.surprise("Codex review ended without a verdict", detail)
 		}
 		r.w.alerts.outcome("review", bad, detail)
+		os.Remove(c.bumpedFile(a.PR.N))
 		return true, !r.run(afterReview(c, a.PR, a.Round, res))
 	case StartArchive:
 		return r.vendor.startArchive() == nil, false

@@ -61,6 +61,8 @@ var (
 func (c Config) runs(name string) string { return filepath.Join(c.Dir, "runs", name) }
 func (c Config) waitFile(n int) string   { return c.runs(fmt.Sprintf("%s-pr%d.wait", c.Name, n)) }
 func (c Config) fixFile(n int) string    { return c.runs(fmt.Sprintf("%s-pr%d.fix", c.Name, n)) }
+func (c Config) bumpedFile(n int) string { return c.runs(fmt.Sprintf("%s-pr%d.bumped", c.Name, n)) }
+func (c Config) bumped(n int) bool       { _, ok := readStamped(c.bumpedFile(n)); return ok }
 func (c Config) cutFile(n int) string    { return c.runs(fmt.Sprintf("%s-pr%d.cut", c.Name, n)) }
 func (c Config) triesFile(n int) string {
 	return filepath.Join(c.Dir, fmt.Sprintf("factory-%s.update-%d", c.Name, n))
@@ -341,7 +343,10 @@ func decideLand(c Config, pr PR, ask bool, f PRFacts) []Action {
 			return nil
 		}
 		if behind > 0 {
-			return updateBranch(c, pr, behind)
+			up := updateBranch(c, pr, behind)
+			try := up[0].(Try)
+			try.Then = append(try.Then, Stamp{c.bumpedFile(pr.N), pr.SHA})
+			return []Action{try}
 		}
 	}
 	return []Action{Try{
