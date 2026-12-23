@@ -153,6 +153,7 @@ func run() int {
 	w.lin.onErr = func(what string, err error) { alerts.apiError("Linear", what, err) }
 	r := &Runner{w: w, log: logf, dry: dry, vendor: Vendors{w}, record: func(s string) { record = append(record, s) }}
 	r.review = func(a Review) (ReviewResult, bool) { return r.vendor.runReview(r, a, refresh) }
+	r.catchUp = func(a CatchUp) (CatchUpResult, bool) { return r.vendor.runCatchUp(r, a, refresh) }
 	pass(r, refresh)
 	flush(w.gh)
 	if !dry {

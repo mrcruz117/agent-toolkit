@@ -16,6 +16,7 @@ type Runner struct {
 	dry     bool
 	record  func(string)
 	review  func(Review) (ReviewResult, bool)
+	catchUp func(CatchUp) (CatchUpResult, bool)
 	vendor  Vendors
 	lastErr string
 	vars    map[string]string
@@ -285,6 +286,15 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		r.w.alerts.outcome("review", bad, detail)
 		os.Remove(c.bumpedFile(a.PR.N))
 		return true, !r.run(afterReview(c, a.PR, a.Round, res))
+	case CatchUp:
+		res, ok := r.catchUp(a)
+		if !ok {
+			return false, false
+		}
+		if res.Review == "" {
+			os.Remove(c.bumpedFile(a.PR.N))
+		}
+		return true, !r.run(afterCatchUp(c, a, res))
 	case StartArchive:
 		return r.vendor.startArchive() == nil, false
 	case Outcome:

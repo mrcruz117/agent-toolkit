@@ -38,6 +38,7 @@ type PRFacts interface {
 	Files() ([]string, bool)
 	MergeBase() (string, bool)
 	Behind() (int, bool)
+	PassedBefore() string
 	FactoryBlock(file, ref string) string
 	Ticket() (string, bool)
 	FailRounds() (int, bool)
@@ -191,6 +192,11 @@ func reviewPath(c Config, pr PR, st Status, f PRFacts) []Action {
 	rounds, ok := f.FailRounds()
 	if !ok {
 		return out
+	}
+	if c.CatchUp && st.Desc != "Re-review requested" {
+		if passed := f.PassedBefore(); passed != "" {
+			return append(out, CatchUp{pr, passed, ticket, rounds + 1})
+		}
 	}
 	return append(out, Review{pr, ticket, rounds + 1})
 }
