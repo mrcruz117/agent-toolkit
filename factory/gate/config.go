@@ -40,6 +40,7 @@ type Config struct {
 	TmuxBin          string
 	Check            string
 	CatchUp          bool
+	OneReview        bool
 }
 
 func (c Config) Bot() string   { return c.AppSlug + "[bot]" }
@@ -132,6 +133,12 @@ func loadConfig(dir, factory, name string) (Config, error) {
 		TmuxBin:          str("TMUX_BIN", "/opt/homebrew/bin/tmux"),
 		Check:            env["CHECK"],
 		CatchUp:          env["CATCH_UP"] == "1" && env["CHECK"] != "",
+	}
+	if env["ONE_REVIEW"] == "1" {
+		if c.Check == "" {
+			return Config{}, fmt.Errorf("%s: ONE_REVIEW needs CHECK", name)
+		}
+		c.OneReview = true
 	}
 	if len(bad) > 0 {
 		return Config{}, fmt.Errorf("%s: not a number: %s", name, strings.Join(bad, ", "))

@@ -13,6 +13,8 @@ type fakePR struct {
 	base             string
 	behind           int
 	passed           string
+	verdictAt        string
+	fixed            *Fixed
 	blocks           map[string]string
 	ticket           string
 	rounds           int
@@ -38,10 +40,17 @@ func (f fakePR) VerifyStatus() (Status, bool) {
 	}
 	return *f.verify, true
 }
-func (f fakePR) Files() ([]string, bool)              { return f.files, !f.filesErr }
-func (f fakePR) MergeBase() (string, bool)            { return f.base, f.base != "" }
-func (f fakePR) Behind() (int, bool)                  { return f.behind, true }
-func (f fakePR) PassedBefore() string                 { return f.passed }
+func (f fakePR) Files() ([]string, bool)     { return f.files, !f.filesErr }
+func (f fakePR) MergeBase() (string, bool)   { return f.base, f.base != "" }
+func (f fakePR) Behind() (int, bool)         { return f.behind, true }
+func (f fakePR) PassedBefore() string        { return f.passed }
+func (f fakePR) LastVerdict() (string, bool) { return f.verdictAt, true }
+func (f fakePR) Fixed() (Fixed, bool) {
+	if f.fixed == nil {
+		return Fixed{}, false
+	}
+	return *f.fixed, true
+}
 func (f fakePR) FactoryBlock(file, ref string) string { return f.blocks[file+"@"+ref] }
 func (f fakePR) Ticket() (string, bool)               { return f.ticket, f.ticket != "" }
 func (f fakePR) FailRounds() (int, bool)              { return f.rounds, !f.roundsErr }

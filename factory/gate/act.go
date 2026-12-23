@@ -291,7 +291,13 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		if !ok {
 			return false, false
 		}
-		if res.Review == "" {
+		if a.Fixed && res.Review == "" && !res.Failed {
+			if at, ok := (&livePR{w: r.w, pr: a.PR}).Fixed(); !ok || at.Cancel != "" {
+				r.log(fmt.Sprintf("#%d tests pass, but the label %s no longer holds", a.PR.N, fixedLabel))
+				return true, !r.run(needFix(c, a.PR, Status{}))
+			}
+		}
+		if res.Review == "" || c.OneReview {
 			os.Remove(c.bumpedFile(a.PR.N))
 		}
 		return true, !r.run(afterCatchUp(c, a, res))

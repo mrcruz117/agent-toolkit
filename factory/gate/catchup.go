@@ -21,14 +21,20 @@ type CatchUp struct {
 	Passed string
 	Ticket string
 	Round  int
+	Fixed  bool
 }
 
 func (a CatchUp) Key() string {
+	if a.Fixed {
+		return fmt.Sprintf("tests on fixed #%d round %d %s labelled at %s", a.PR.N, a.Round, short(a.PR.SHA), short(a.Passed))
+	}
 	return fmt.Sprintf("catch-up #%d round %d %s passed at %s", a.PR.N, a.Round, short(a.PR.SHA), short(a.Passed))
 }
 
 type CatchUpResult struct {
 	Review  string
+	Dirty   bool
+	Hung    bool
 	Failed  bool
 	Output  string
 	Seconds int64
@@ -58,9 +64,13 @@ func (p *livePR) PassedBefore() string {
 
 func (v Vendors) runCatchUp(r *Runner, a CatchUp, refresh func() bool) (CatchUpResult, bool) {
 	c := v.w.c
+	what, since := "after a merge from "+c.Integration, "passed"
+	if a.Fixed {
+		what, since = "on the fixed PR", "labelled "+fixedLabel
+	}
 	r.run([]Action{
-		SetStatus{a.PR.SHA, "pending", "Running the tests after a merge from " + c.Integration},
-		Log{fmt.Sprintf("#%d catch-up start %s, passed at %s", a.PR.N, short(a.PR.SHA), short(a.Passed))},
+		SetStatus{a.PR.SHA, "pending", "Running the tests " + what},
+		Log{fmt.Sprintf("#%d catch-up start %s, %s at %s", a.PR.N, short(a.PR.SHA), since, short(a.Passed))},
 	})
 	token := v.w.gh.token()
 	v.w.mu.Unlock()
@@ -99,7 +109,7 @@ func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
 		return strings.TrimSpace(string(out)), err
 	}
 	if why := onlyCleanMerges(git, a.PR.SHA, a.Passed, "origin/"+c.Integration); why != "" {
-		return CatchUpResult{Review: why}
+		return CatchUpResult{Review: why, Dirty: true}
 	}
 	if _, err := git("checkout", "-q", "--detach", a.PR.SHA); err != nil {
 		return CatchUpResult{Review: "checkout: " + err.Error()}
@@ -153,7 +163,7 @@ func runCheck(c Config, repo string, env []string, logPath string) CatchUpResult
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
 		<-done
-		return CatchUpResult{Review: fmt.Sprintf("the tests did not finish in %s", catchUpLimit)}
+		return CatchUpResult{Review: fmt.Sprintf("the tests did not finish in %s", catchUpLimit), Hung: true}
 	}
 	if err == nil {
 		return CatchUpResult{}
@@ -190,6 +200,19 @@ func lastLine(out string, err error) string {
 
 func afterCatchUp(c Config, a CatchUp, r CatchUpResult) []Action {
 	pr := a.PR
+	if c.OneReview && r.Hung {
+		r = CatchUpResult{Failed: true, Output: r.Review, Seconds: r.Seconds}
+	}
+	if c.OneReview && r.Review != "" {
+		out := []Action{Log{fmt.Sprintf("#%d catch-up end %s %ds: %s", pr.N, short(pr.SHA), r.Seconds, r.Review)}}
+		switch {
+		case r.Dirty && a.Fixed:
+			return append(out, cancelFixed(c, pr, Status{}, "the PR changed after it was added")...)
+		case r.Dirty:
+			return append(out, needFix(c, pr, Status{})...)
+		}
+		return append(out, SetStatus{pr.SHA, "error", "The tests could not run; trying again"})
+	}
 	if r.Review != "" {
 		return []Action{
 			Log{fmt.Sprintf("#%d catch-up end %s %ds needs a review: %s", pr.N, short(pr.SHA), r.Seconds, r.Review)},
@@ -197,19 +220,33 @@ func afterCatchUp(c Config, a CatchUp, r CatchUpResult) []Action {
 		}
 	}
 	if !r.Failed {
+		desc := fmt.Sprintf("PASS: tests only, after a clean merge from %s on %s", c.Integration, short(a.Passed))
+		if a.Fixed {
+			desc = fmt.Sprintf("PASS: tests only, labelled %s on %s", fixedLabel, short(a.Passed))
+		}
 		return []Action{
 			Log{fmt.Sprintf("#%d catch-up end %s %ds tests pass", pr.N, short(pr.SHA), r.Seconds)},
 			Try{
-				Do:   SetStatus{pr.SHA, "success", fmt.Sprintf("PASS: tests only, after a clean merge from %s on %s", c.Integration, short(a.Passed))},
+				Do:   SetStatus{pr.SHA, "success", desc},
 				Then: []Action{Land{pr, true}},
 			},
 		}
 	}
-	body := fmt.Sprintf("This PR passed review at `%s`. Since then only `%s` was merged in, without conflicts, so the gate ran `%s` on the combined code instead of a new review. It failed:\n\n````\n%s\n````\n\nVERDICT: FAIL", short(a.Passed), c.Integration, c.Check, r.Output)
+	why := fmt.Sprintf("This PR passed review at `%s`. Since then only `%s` was merged in, without conflicts, so the gate ran `%s` on the combined code instead of a new review.", short(a.Passed), c.Integration, c.Check)
+	if a.Fixed {
+		why = fmt.Sprintf("This PR was labelled `%s` at `%s`, so the gate ran `%s` on it, combined with `%s`.", fixedLabel, short(a.Passed), c.Check, c.Integration)
+	}
+	if c.OneReview {
+		why += fmt.Sprintf(" Fix it, push, and then add the label `%s` to run the tests again.", fixedLabel)
+	}
+	body := fmt.Sprintf("%s It failed:\n\n````\n%s\n````\n\nVERDICT: FAIL", why, r.Output)
 	out := []Action{
 		PostReview{pr.N, fmt.Sprintf("**Codex review** (round %d, tests only, commit `%s`)\n\n%s", a.Round, short(pr.SHA), body)},
 		Log{fmt.Sprintf("#%d catch-up end %s %ds tests FAIL", pr.N, short(pr.SHA), r.Seconds)},
 		SetStatus{pr.SHA, "failure", "FAIL"},
+	}
+	if a.Fixed {
+		out = append(out, RemoveLabel{pr.N, fixedLabel})
 	}
 	if a.Round < c.MaxRounds {
 		out = append(out, Redispatch{pr, fmt.Sprintf("It failed review round %d. Fix each finding, or dismiss it with proof in a PR comment. The review:\n%s", a.Round, body)})
