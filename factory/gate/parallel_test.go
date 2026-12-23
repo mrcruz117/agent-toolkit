@@ -306,3 +306,56 @@ func TestFixedMergesAfterTheTimeForReviews(t *testing.T) {
 		t.Error("not merged")
 	}
 }
+
+func TestLabelPutBackInTheSamePass(t *testing.T) {
+	for _, seen := range []bool{true, false} {
+		oldEvery := relistEvery
+		relistEvery = 20 * time.Millisecond
+		l := &lab{t: t, dir: t.TempDir(), statuses: map[string][]map[string]any{}}
+		l.git("init", "-q", "-b", "dev")
+		l.git("commit", "-q", "--allow-empty", "-m", "start")
+		l.git("checkout", "-q", "-b", "pr")
+		l.commit("pr", "pr.txt", "mine\n")
+		l.pushed(0, "own")
+		l.label(5)
+		l.verdict(10, "failure", "FAIL", "VERDICT: FAIL")
+		other := l.git("rev-parse", "dev")
+		r, _ := testRunner(t, &fakeAPI{reply: func(m, p, b string) (int, string) {
+			if strings.HasSuffix(p, "/pulls/9/reviews") {
+				return 200, "[]"
+			}
+			return l.reply(m, p, b)
+		}})
+		c := &r.w.c
+		r.w.origin, c.Tracker, c.ReviewsAtOnce, c.CatchUp, c.OneReview, c.Check = l.dir, "github", 4, true, true, "true"
+		var logs []string
+		r.log = func(s string) { logs = append(logs, s) }
+		r.catchUp = func(a CatchUp) (CatchUpResult, bool) {
+			return r.vendor.runCatchUp(r, a, func() bool { return true })
+		}
+		r.review = func(a Review) (ReviewResult, bool) {
+			r.w.mu.Unlock()
+			time.Sleep(time.Second)
+			r.w.mu.Lock()
+			return ReviewResult{}, false
+		}
+		bare := 0
+		r.relist = func() ([]PR, error) {
+			if l.merged != "" {
+				return nil, nil
+			}
+			if len(l.labels) == 0 {
+				if bare++; bare > 3 || !seen {
+					l.label(20)
+				}
+			}
+			return []PR{{N: 8, SHA: l.head, Base: "dev", Head: "pr", Body: "Ticket: #1", Labels: slices.Clone(l.labels)}}, nil
+		}
+		first, _ := r.relist()
+		runPRs(r, append(first, PR{N: 9, SHA: other, Base: "dev", Head: "b9", Body: "Ticket: #1"}), func() bool { return true })
+		relistEvery = oldEvery
+		if l.merged == "" {
+			t.Errorf("label seen off %v: not merged\n%s", seen, strings.Join(logs, "\n"))
+		}
+	}
+}
