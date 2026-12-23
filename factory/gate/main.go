@@ -204,7 +204,8 @@ func pass(r *Runner, refresh func() bool) {
 
 var (
 	relistEvery = time.Minute
-	pickFor     = 30 * time.Minute
+	reviewsFor  = 40 * time.Minute
+	testsFor    = 70 * time.Minute
 )
 
 func runPRs(r *Runner, prs []PR, refresh func() bool) {
@@ -230,7 +231,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 			return len(prs) > 0
 		}
 		for {
-			if time.Since(start) > pickFor {
+			if time.Since(start) > testsFor {
 				prs = nil
 				return false
 			}
@@ -240,6 +241,9 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 					prs = slices.DeleteFunc(fresh, func(p PR) bool { return busy[p.N] || handled[key(p)] })
 					slices.SortStableFunc(prs, byRank)
 				}
+			}
+			if time.Since(start) > reviewsFor {
+				prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return !c.bumped(p.N) && !(c.OneReview && p.fixed()) })
 			}
 			if len(prs) > 0 {
 				return true
@@ -272,6 +276,9 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 				}
 				own := *r
 				own.updated = false
+				if r.relist != nil {
+					own.reviewsUntil = start.Add(reviewsFor)
+				}
 				again := c.bumped(pr.N)
 				if again {
 					w.reviewAgain(pr.N, true)

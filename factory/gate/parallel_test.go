@@ -221,9 +221,9 @@ echo '{"type":"item.completed","item":{"phase":"final_answer","text":"'"$v"'"}}'
 }
 
 func TestFreeSlotsFill(t *testing.T) {
-	oldEvery, oldFor := relistEvery, pickFor
-	relistEvery, pickFor = 20*time.Millisecond, 2*time.Second
-	defer func() { relistEvery, pickFor = oldEvery, oldFor }()
+	oldEvery, oldReviews, oldTests := relistEvery, reviewsFor, testsFor
+	relistEvery, reviewsFor, testsFor = 20*time.Millisecond, 2*time.Second, 3*time.Second
+	defer func() { relistEvery, reviewsFor, testsFor = oldEvery, oldReviews, oldTests }()
 	f := &fakeAPI{reply: func(m, p, b string) (int, string) {
 		switch {
 		case m == "GET" && (strings.HasSuffix(p, "/statuses") || strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews")):
@@ -261,9 +261,48 @@ func TestFreeSlotsFill(t *testing.T) {
 	if got := strings.Join(did, " "); got != "1a 1b 2a 3a 4a 5a" || most != 4 {
 		t.Errorf("reviewed %s, at most %d at once", got, most)
 	}
-	did, pickFor = nil, -1
+	did, reviewsFor = nil, -1
+	writeFile(r.w.c.bumpedFile(3), "3a 1\n")
+	var logs []string
+	r.log = func(s string) { logs = append(logs, s) }
 	runPRs(r, slices.Clone(open), func() bool { return true })
-	if len(did) > 0 {
-		t.Errorf("started %v after the time to pick was over", did)
+	if got := strings.Join(logs, "; "); len(did) > 0 || got != "#3 review waits for the next pass" {
+		t.Errorf("after the time for reviews: started %v, %s", did, got)
+	}
+	logs, testsFor = nil, -1
+	runPRs(r, slices.Clone(open), func() bool { return true })
+	if len(did)+len(logs) > 0 {
+		t.Errorf("after the time for tests: %v %v", did, logs)
+	}
+}
+
+func TestFixedMergesAfterTheTimeForReviews(t *testing.T) {
+	old := reviewsFor
+	reviewsFor = -1
+	defer func() { reviewsFor = old }()
+	l := &lab{t: t, dir: t.TempDir(), statuses: map[string][]map[string]any{}}
+	l.git("init", "-q", "-b", "dev")
+	l.git("commit", "-q", "--allow-empty", "-m", "start")
+	l.commit("dev", "dev.txt", "dev1\n")
+	l.git("checkout", "-q", "-b", "pr")
+	l.commit("pr", "pr.txt", "mine\n")
+	l.pushed(0, "own")
+	l.commit("dev", "dev.txt", "dev2\n")
+	l.verdict(10, "failure", "FAIL", "VERDICT: FAIL")
+	l.fix(20)
+	l.label(30)
+	l.behind = true
+	r, _ := testRunner(t, &fakeAPI{reply: l.reply})
+	c := &r.w.c
+	r.w.origin, c.Tracker, c.ReviewsAtOnce, c.CatchUp, c.OneReview, c.Check = l.dir, "github", 4, true, true, "grep -q dev2 dev.txt"
+	r.log = func(string) {}
+	r.catchUp = func(a CatchUp) (CatchUpResult, bool) {
+		return r.vendor.runCatchUp(r, a, func() bool { return true })
+	}
+	list := []PR{{N: 8, SHA: l.head, Base: "dev", Head: "pr", Body: "Ticket: #1", Labels: []string{"fixed"}}}
+	r.relist = func() ([]PR, error) { return list, nil }
+	runPRs(r, slices.Clone(list), func() bool { return true })
+	if l.merged == "" {
+		t.Error("not merged")
 	}
 }
