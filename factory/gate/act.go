@@ -23,6 +23,8 @@ type Runner struct {
 	got     map[string]string
 	updated bool
 	relist  func() ([]PR, error)
+
+	reviewsUntil time.Time
 }
 
 func (r *Runner) run(as []Action) bool {
@@ -274,6 +276,10 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 	case BuildFailed:
 		return true, !r.run(decideBuildFailed(a, r.w.held(), r.w.lastErrLine(a.Ticket, a.Builder)))
 	case Review:
+		if !r.reviewsUntil.IsZero() && time.Now().After(r.reviewsUntil) {
+			r.log(fmt.Sprintf("#%d review waits for the next pass", a.PR.N))
+			return true, !r.run([]Action{SetStatus{a.PR.SHA, "error", "Re-review requested"}})
+		}
 		res, ok := r.review(a)
 		if !ok {
 			return false, false
