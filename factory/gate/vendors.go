@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -238,10 +239,15 @@ func (v Vendors) recover(thread string, start time.Time, limit time.Duration) st
 func (v Vendors) reviewPrompt(a Review) string {
 	c, w := v.w.c, v.w
 	skill, _ := os.ReadFile(filepath.Join(c.Factory, "skills", "review", "SKILL.md"))
-	tbody, _ := w.issueText(a.Ticket)
-	sbody := "none"
-	if spec := refAfter(c.Tracker, "spec:", tbody); spec != "" {
-		sbody, _ = w.issueText(spec)
+	var tickets, specs, seen []string
+	for _, ref := range ticketRefs(c.Tracker, a.PR.Body) {
+		tbody, _ := w.issueText(ref)
+		tickets = append(tickets, tbody)
+		if spec := refAfter(c.Tracker, "spec:", tbody); spec != "" && !slices.Contains(seen, spec) {
+			seen = append(seen, spec)
+			sbody, _ := w.issueText(spec)
+			specs = append(specs, sbody)
+		}
 	}
 	rs, _ := pages[ghReview](w.gh, fmt.Sprintf("repos/%s/pulls/%d/reviews?per_page=100", c.Repo, a.PR.N))
 	var prior []ReviewNote
@@ -253,7 +259,7 @@ func (v Vendors) reviewPrompt(a Review) string {
 	for _, cm := range cs {
 		comments = append(comments, ReviewNote{cm.User.Login, cm.Body})
 	}
-	return reviewPrompt(c, a.PR.SHA, skillBody(string(skill)), tbody, sbody, priorRounds(c.Bot(), prior), prComments(c.Bot(), comments))
+	return reviewPrompt(c, a.PR.SHA, skillBody(string(skill)), tickets, specs, priorRounds(c.Bot(), prior), prComments(c.Bot(), comments))
 }
 
 func (v Vendors) skillHash() string {

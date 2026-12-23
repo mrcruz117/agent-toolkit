@@ -185,3 +185,48 @@ func TestDispatchedLine(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestDeleteHeadMovesStackedPRs(t *testing.T) {
+	for _, tc := range []struct {
+		name, stacked string
+		listCode      int
+		fail          string
+		want          string
+	}{
+		{"none stacked", `[]`, 200, "", "delete"},
+		{"moved first", `[{"number":8},{"number":9}]`, 200, "", "move 8, move 9, delete"},
+		{"a move fails", `[{"number":8},{"number":9}]`, 200, "8", "move 8"},
+		{"list fails", `{}`, 500, "", ""},
+	} {
+		var did []string
+		f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+			switch {
+			case m == "GET" && strings.HasSuffix(p, "/pulls/7"):
+				return 200, `{"head":{"ref":"claude/a","repo":{"full_name":"own/lab"}}}`
+			case m == "GET" && strings.HasSuffix(p, "/pulls"):
+				return tc.listCode, tc.stacked
+			case m == "PATCH":
+				n := filepath.Base(p)
+				did = append(did, "move "+n)
+				if b != `{"base":"dev"}` {
+					t.Errorf("%s: body %s", tc.name, b)
+				}
+				if n == tc.fail {
+					return 422, `{"message":"no"}`
+				}
+			case m == "DELETE":
+				did = append(did, "delete")
+			}
+			return 200, "{}"
+		}}
+		r, _ := testRunner(t, f)
+		r.log = func(string) {}
+		r.run([]Action{DeleteHead{7}})
+		if got := strings.Join(did, ", "); got != tc.want {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+		if !strings.Contains(strings.Join(f.calls, "\n"), "base=claude%2Fa") {
+			t.Errorf("%s: list not filtered by base", tc.name)
+		}
+	}
+}

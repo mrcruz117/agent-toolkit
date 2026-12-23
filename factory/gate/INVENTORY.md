@@ -73,7 +73,7 @@ lock → token → upkeep_to_linear → upkeep_report_check → pickup → build
 Review path:
 42. Files touch PROTECTED → status failure `Touches protected paths`; comment `**Codex review** skipped: this PR touches skills. Only the owner changes those, through setup.sh.`; log `#N protected paths`.
 43. AGENTS.md or CLAUDE.md factory block (`<!-- factory:start -->`…`<!-- factory:end -->`) differs between merge base and S → status failure `Changes the factory block`; comment `**Codex review** skipped: this PR changes the factory block in F. Only setup.sh changes the factory block.`; log `#N factory block changed`.
-44. No ticket (ref after `closes|fixes|resolves|ticket:` that the tracker can read) → if desc already `No linked ticket` nothing; else status error `No linked ticket`; comment ``**Codex review** skipped: no linked ticket. Add `Ticket: <issue>` to the PR body.``; log `#N no ticket`.
+44. No ticket (ref after `closes|fixes|resolves|ticket:` that the tracker can read; every ref on further `Ticket:` lines or listed after it must be readable too, and all of them with their specs go to the reviewer) → if desc already `No linked ticket` nothing; else status error `No linked ticket`; comment ``**Codex review** skipped: no linked ticket. Add `Ticket: <issue>` to the PR body.``; log `#N no ticket`.
 45. Behind I → update-branch (expected_head_sha S): ok → clear `factory-<name>.update-N`, log `#N updated from I (was K behind)`; conflict text or mergeable false → clear, conflict; else count per sha in `.update-N`, log `#N update from I failed (k): <err one line>`, at k≥3 status error `Cannot update from I; see the gate log`. Stop.
 46. Up to date → clear `.update-N`; park if spent (stop); review round = fail_rounds+1.
 
@@ -97,7 +97,7 @@ Review:
 
 Land:
 59. Files touch WORKFLOWS and OWNER's latest non-COMMENTED review on S isn't APPROVED → without ask: nothing. With ask: create label owner-approve if missing (desc `Workflow change: owner approves before merge`), add it, comment `**Codex review** passed. Workflow changes need the owner's approval: @OWNER, approve this PR to merge it.`, log `#N awaiting owner approval`.
-60. Else squash-merge at S → log `#N merged (squash) s7`, touch `archive-due`, delete head branch if same repo and not I/D.
+60. Else squash-merge at S → log `#N merged (squash) s7`, touch `archive-due`, then, if the head branch is in the same repo and not I/D: point every open PR based on it at I (log `#M now based on I (was BRANCH)`) and delete it. If listing or moving any fails, keep it and log `#N branch BRANCH kept: moving the PRs based on it failed`.
 61. Merge fails → log `#N merge failed s7`; mergeable false → conflict.
 
 Conflict:
@@ -136,7 +136,7 @@ Redispatch:
 ## Handover contract
 - **Log line format:** `YYYY-mm-ddTHH:MM:SSZ <text>`, UTC, appended to `factory-<name>.log`. Every log text above is frozen. Parsed by others: `review start`, `review end`, `review meta`, `dispatched run=… log=…` (collect.mjs, archive.sh); the watcher greps `Cannot|syntax|unbound|no PR after|stuck|failed|Server Error|alert|merged \(merge\)`.
 - **Statuses (context `codex-review`):** pending `Codex is reviewing`; success `PASS`, `Verified feature; promoting`; failure `FAIL`, `Touches protected paths`, `Changes the factory block`; error `No verdict on the last line`, `Merge conflict`, `Re-review requested`, `No linked ticket`, `Cannot update from I; see the gate log`. Context `factory-verify` read only.
-- **GitHub labels:** `parked`, `rereview`, `owner-approve`, `health`. **Linear labels:** `gemini`, `codex`, `health`.
+- **GitHub labels:** `parked`, `rereview`, `owner-approve`, `health`, `next` (front of each pass, higher number first; if one is updated from `I`, the pass starts no unlabelled PR after it, so the next pass reviews it first). With REVIEWS_AT_ONCE above 1, a PR that passed but was behind `I` is stamped in `runs/<name>-prN.bumped`, reviewed again at once and first in later passes; while that review runs, no other PR merges (log `#M merge waits for #N, …`). Any end of that review removes the stamp. **Linear labels:** `gemini`, `codex`, `health`.
 - **GitHub comments/reviews:** rows 10, 42, 43, 44, 48, 54, 59, 62, 65, 68; `Codex ended without an answer.`; upkeep issue body (13).
 - **Linear comments/issues:** rows 10, 12, 14, 20, 21, 22, 30.
 - **State files** (in `~/.factory`): `factory-<name>.lock/pid`, `factory-<name>.log`, `factory-<name>.update-N` (`S k`), `runs/<name>-build-T` (`epoch id`), `runs/<name>-prN.wait` and `.fix` (`S epoch`), `runs/<name>-T-V-TS.{prompt,log,err}`, `runs/<name>-recover.err`, `gemini-held-until` (epoch, shared), `upkeep-<name>.last` (comment id), `upkeep/<name>.started`, `.checked` (epoch), `archive-due`, `archive-last`, `archive-stopped` (shared), `gemini-waiting-<name>.last`.

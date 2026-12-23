@@ -13,11 +13,37 @@ import (
 
 type World struct {
 	mu     sync.Mutex
+	freed  *sync.Cond
+	again  map[int]bool
 	c      Config
 	gh     *GitHub
 	lin    *Linear
 	now    func() time.Time
 	alerts *Alerts
+}
+
+func (w *World) reviewAgain(n int, on bool) {
+	if w.freed == nil {
+		w.freed, w.again = sync.NewCond(&w.mu), map[int]bool{}
+	}
+	if on {
+		w.again[n] = true
+		return
+	}
+	delete(w.again, n)
+	w.freed.Broadcast()
+}
+
+func (w *World) waitForAgain(n int, log func(string)) {
+	if len(w.again) == 0 || w.again[n] {
+		return
+	}
+	for o := range w.again {
+		log(fmt.Sprintf("#%d merge waits for #%d, which passed before and is reviewed again", n, o))
+	}
+	for len(w.again) > 0 {
+		w.freed.Wait()
+	}
 }
 
 func readStamped(path string) (Stamped, bool) {
@@ -232,9 +258,10 @@ func (p *livePR) Ticket() (string, bool) {
 	if p.ticket == nil {
 		ref := ticketRef(p.w.c.Tracker, p.pr.Body)
 		p.ticket = &ref
-		if ref != "" {
-			text, ok := p.w.issueText(ref)
-			p.ticketOK = ok && text != ""
+		p.ticketOK = ref != ""
+		for _, r := range ticketRefs(p.w.c.Tracker, p.pr.Body) {
+			text, ok := p.w.issueText(r)
+			p.ticketOK = p.ticketOK && ok && text != ""
 		}
 	}
 	return *p.ticket, p.ticketOK
