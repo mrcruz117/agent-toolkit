@@ -193,11 +193,19 @@ func pass(r *Runner, refresh func() bool) {
 		fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339), "open PRs:", err)
 	}
 	w.mu.Unlock()
+	if c.ReviewsAtOnce > 1 && !r.dry {
+		r.relist = w.openPRs
+	}
 	runPRs(r, prs, refresh)
 	w.mu.Lock()
 	r.run(decideArchive(c, w.archiveFacts()))
 	r.run(decideGeminiWaiting(c, w.now(), w.geminiWaitingLast()))
 }
+
+var (
+	relistEvery = time.Minute
+	pickFor     = 30 * time.Minute
+)
 
 func runPRs(r *Runner, prs []PR, refresh func() bool) {
 	w, c := r.w, r.w.c
@@ -212,15 +220,47 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 		}
 		return 3
 	}
-	slices.SortStableFunc(prs, func(a, b PR) int { return rank(a) - rank(b) })
+	byRank := func(a, b PR) int { return rank(a) - rank(b) }
+	slices.SortStableFunc(prs, byRank)
+	start, listed := time.Now(), time.Now()
+	handled, busy := map[string]bool{}, map[int]bool{}
+	key := func(p PR) string { return fmt.Sprint(p.N, p.SHA, p.Base, p.Labels) }
+	more := func() bool {
+		if r.relist == nil {
+			return len(prs) > 0
+		}
+		for {
+			if time.Since(start) > pickFor {
+				prs = nil
+				return false
+			}
+			if time.Since(listed) >= relistEvery && refresh() {
+				listed = time.Now()
+				if fresh, err := r.relist(); err == nil {
+					prs = slices.DeleteFunc(fresh, func(p PR) bool { return busy[p.N] || handled[key(p)] })
+					slices.SortStableFunc(prs, byRank)
+				}
+			}
+			if len(prs) > 0 {
+				return true
+			}
+			if len(busy) == 0 {
+				return false
+			}
+			w.mu.Unlock()
+			time.Sleep(relistEvery / 4)
+			w.mu.Lock()
+		}
+	}
 	var wg sync.WaitGroup
 	for range max(1, c.ReviewsAtOnce) {
 		wg.Go(func() {
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			for len(prs) > 0 {
+			for more() {
 				pr := prs[0]
 				prs = prs[1:]
+				handled[key(pr)], busy[pr.N] = true, true
 				if !refresh() {
 					prs = nil
 					return
@@ -237,10 +277,11 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 					w.reviewAgain(pr.N, true)
 				}
 				own.run(decidePR(c, w.now(), pr, lp))
+				delete(busy, pr.N)
 				if again {
 					w.reviewAgain(pr.N, false)
 				}
-				if own.updated && (c.bumped(pr.N) || c.OneReview && pr.fixed()) {
+				if own.updated && (c.ReviewsAtOnce > 1 || c.OneReview && pr.fixed()) {
 					if sha := w.headAfter(pr); sha != "" {
 						pr.SHA = sha
 						prs = append([]PR{pr}, prs...)

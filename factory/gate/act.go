@@ -22,6 +22,7 @@ type Runner struct {
 	vars    map[string]string
 	got     map[string]string
 	updated bool
+	relist  func() ([]PR, error)
 }
 
 func (r *Runner) run(as []Action) bool {
