@@ -228,7 +228,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 	byRank := func(a, b PR) int { return rank(a) - rank(b) }
 	slices.SortStableFunc(prs, byRank)
 	start, listed := time.Now(), time.Now()
-	handled, busy := map[string]bool{}, map[int]bool{}
+	handled, busy := map[int]string{}, map[int]bool{}
 	key := func(p PR) string { return fmt.Sprint(p.N, p.SHA, p.Base, p.Labels) }
 	take := func(tests bool) (PR, bool) {
 		for {
@@ -239,7 +239,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 			if r.relist != nil && time.Since(listed) >= relistEvery && refresh() {
 				listed = time.Now()
 				if fresh, err := r.relist(); err == nil {
-					prs = slices.DeleteFunc(fresh, func(p PR) bool { return busy[p.N] || handled[key(p)] })
+					prs = slices.DeleteFunc(fresh, func(p PR) bool { return busy[p.N] || handled[p.N] == key(p) })
 					slices.SortStableFunc(prs, byRank)
 				}
 			}
@@ -260,7 +260,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 		}
 	}
 	handle := func(pr PR, tests bool) (PR, bool) {
-		handled[key(pr)], busy[pr.N] = true, true
+		handled[pr.N], busy[pr.N] = key(pr), true
 		defer delete(busy, pr.N)
 		if !refresh() {
 			prs = nil
@@ -272,7 +272,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 			r.record(fmt.Sprintf("# #%d %s<-%s %s %q %s", pr.N, pr.Base, pr.Head, st.State, st.Desc, st.At.UTC().Format(time.RFC3339)))
 		}
 		own := *r
-		own.updated, own.handOver = false, false
+		own.updated, own.handOver, own.unlabeled = false, false, false
 		own.line, own.tests, own.mustReview = line, tests, toReview[pr.N]
 		if r.relist != nil {
 			own.reviewsUntil = start.Add(reviewsFor)
@@ -293,8 +293,10 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 		if again {
 			w.reviewAgain(pr.N, false)
 		}
+		if own.handOver || own.unlabeled {
+			delete(handled, pr.N)
+		}
 		if own.handOver {
-			delete(handled, key(pr))
 			toReview[pr.N] = tests
 			pr.Labels = slices.DeleteFunc(slices.Clone(pr.Labels), func(l string) bool { return l == "rereview" })
 			return pr, true

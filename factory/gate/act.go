@@ -27,6 +27,7 @@ type Runner struct {
 	reviewsUntil time.Time
 	line, tests  bool
 	handOver     bool
+	unlabeled    bool
 	tested       bool
 	mustReview   bool
 }
@@ -137,7 +138,9 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 	case AddLabel:
 		return try(gh.Do("POST", fmt.Sprintf("%s/issues/%d/labels", repo, a.N), map[string][]string{"labels": {a.Label}}, nil)), false
 	case RemoveLabel:
-		return try(gh.Do("DELETE", fmt.Sprintf("%s/issues/%d/labels/%s", repo, a.N, a.Label), nil, nil)), false
+		ok := try(gh.Do("DELETE", fmt.Sprintf("%s/issues/%d/labels/%s", repo, a.N, a.Label), nil, nil))
+		r.unlabeled = r.unlabeled || ok
+		return ok, false
 	case EnsureLabel:
 		if gh.Do("GET", fmt.Sprintf("%s/labels/%s", repo, a.Name), nil, nil) == nil {
 			return true, false
