@@ -1,0 +1,218 @@
+package main
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var catchUpLimit = 15 * time.Minute
+
+type CatchUp struct {
+	PR     PR
+	Passed string
+	Ticket string
+	Round  int
+}
+
+func (a CatchUp) Key() string {
+	return fmt.Sprintf("catch-up #%d round %d %s passed at %s", a.PR.N, a.Round, short(a.PR.SHA), short(a.Passed))
+}
+
+type CatchUpResult struct {
+	Review  string
+	Failed  bool
+	Output  string
+	Seconds int64
+}
+
+func (p *livePR) PassedBefore() string {
+	sha := p.pr.SHA
+	for range 50 {
+		var cm struct{ Parents []struct{ SHA string } }
+		if p.w.gh.Do("GET", fmt.Sprintf("repos/%s/git/commits/%s", p.w.c.Repo, sha), nil, &cm) != nil || len(cm.Parents) != 2 {
+			return ""
+		}
+		sha = cm.Parents[0].SHA
+		st, ok := (&livePR{w: p.w, pr: PR{SHA: sha}}).Status()
+		switch {
+		case !ok || st.State == "failure" || st.Desc == "Re-review requested":
+			return ""
+		case st.State == "success":
+			if strings.HasPrefix(st.Desc, "PASS") {
+				return sha
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+func (v Vendors) runCatchUp(r *Runner, a CatchUp, refresh func() bool) (CatchUpResult, bool) {
+	c := v.w.c
+	r.run([]Action{
+		SetStatus{a.PR.SHA, "pending", "Running the tests after a merge from " + c.Integration},
+		Log{fmt.Sprintf("#%d catch-up start %s, passed at %s", a.PR.N, short(a.PR.SHA), short(a.Passed))},
+	})
+	token := v.w.gh.token()
+	v.w.mu.Unlock()
+	v.w.testing.Lock()
+	start := time.Now()
+	res := catchUp(c, v.w.origin, token, a)
+	res.Seconds = int64(time.Since(start) / time.Second)
+	v.w.testing.Unlock()
+	v.w.mu.Lock()
+	return res, refresh()
+}
+
+func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
+	dir := filepath.Join(c.Dir, "catchup", fmt.Sprintf("%s-pr%d", c.Name, a.PR.N))
+	os.RemoveAll(dir)
+	defer os.RemoveAll(dir)
+	repo, home := filepath.Join(dir, "repo"), filepath.Join(dir, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return CatchUpResult{Review: err.Error()}
+	}
+	env := append(slices.DeleteFunc(cleanEnv(), func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }), "HOME="+home)
+	if origin == "" {
+		origin = "https://github.com/" + c.Repo + ".git"
+	}
+	clone := exec.Command("git", "clone", "-q", "--no-checkout", origin, repo)
+	clone.Env = append(slices.Clone(env), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+		"GIT_CONFIG_VALUE_0=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)))
+	if out, err := clone.CombinedOutput(); err != nil {
+		return CatchUpResult{Review: "clone: " + lastLine(string(out), err)}
+	}
+	git := func(args ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(slices.Clone(env), "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	if why := onlyCleanMerges(git, a.PR.SHA, a.Passed, "origin/"+c.Integration); why != "" {
+		return CatchUpResult{Review: why}
+	}
+	if _, err := git("checkout", "-q", "--detach", a.PR.SHA); err != nil {
+		return CatchUpResult{Review: "checkout: " + err.Error()}
+	}
+	return runCheck(c, repo, env, c.runs(fmt.Sprintf("%s-pr%d-%s.tests", c.Name, a.PR.N, short(a.PR.SHA))))
+}
+
+func onlyCleanMerges(git func(...string) (string, error), sha, passed, integration string) string {
+	for sha != passed {
+		line, err := git("rev-list", "--parents", "-n", "1", sha)
+		f := strings.Fields(line)
+		if err != nil {
+			return short(sha) + " is not in the clone"
+		}
+		if len(f) != 3 {
+			return short(sha) + " is not a merge"
+		}
+		if _, err := git("merge-base", "--is-ancestor", f[2], integration); err != nil {
+			return fmt.Sprintf("%s merges %s, which is not on %s", short(sha), short(f[2]), integration)
+		}
+		want, err := git("merge-tree", "--write-tree", f[1], f[2])
+		if err != nil {
+			return short(sha) + " had conflicts"
+		}
+		if got, err := git("rev-parse", sha+"^{tree}"); err != nil || got != want {
+			return short(sha) + " differs from the merge git makes"
+		}
+		sha = f[1]
+	}
+	return ""
+}
+
+func runCheck(c Config, repo string, env []string, logPath string) CatchUpResult {
+	os.MkdirAll(filepath.Dir(logPath), 0o755)
+	logf, err := os.Create(logPath)
+	if err != nil {
+		return CatchUpResult{Review: err.Error()}
+	}
+	defer logf.Close()
+	cmd := exec.Command("bash", "-c", c.Check)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = repo, env, logf, logf
+	if err := cmd.Start(); err != nil {
+		return CatchUpResult{Review: err.Error()}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-time.After(catchUpLimit):
+		for _, pid := range append(descendants(cmd.Process.Pid), cmd.Process.Pid) {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+		<-done
+		return CatchUpResult{Review: fmt.Sprintf("the tests did not finish in %s", catchUpLimit)}
+	}
+	if err == nil {
+		return CatchUpResult{}
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !exit.Exited() || exit.ExitCode() > 125 {
+		return CatchUpResult{Review: "the tests could not run: " + err.Error()}
+	}
+	out := readTrim(logPath)
+	if len(out) > 6000 {
+		out = "…" + strings.ToValidUTF8(out[len(out)-6000:], "")
+	}
+	return CatchUpResult{Failed: true, Output: out}
+}
+
+func descendants(pid int) []int {
+	out, _ := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+	var all []int
+	for _, s := range strings.Fields(string(out)) {
+		if kid, err := strconv.Atoi(s); err == nil {
+			all = append(append(all, descendants(kid)...), kid)
+		}
+	}
+	return all
+}
+
+func lastLine(out string, err error) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if l := lines[len(lines)-1]; l != "" {
+		return l
+	}
+	return err.Error()
+}
+
+func afterCatchUp(c Config, a CatchUp, r CatchUpResult) []Action {
+	pr := a.PR
+	if r.Review != "" {
+		return []Action{
+			Log{fmt.Sprintf("#%d catch-up end %s %ds needs a review: %s", pr.N, short(pr.SHA), r.Seconds, r.Review)},
+			Review{pr, a.Ticket, a.Round},
+		}
+	}
+	if !r.Failed {
+		return []Action{
+			Log{fmt.Sprintf("#%d catch-up end %s %ds tests pass", pr.N, short(pr.SHA), r.Seconds)},
+			Try{
+				Do:   SetStatus{pr.SHA, "success", fmt.Sprintf("PASS: tests only, after a clean merge from %s on %s", c.Integration, short(a.Passed))},
+				Then: []Action{Land{pr, true}},
+			},
+		}
+	}
+	body := fmt.Sprintf("This PR passed review at `%s`. Since then only `%s` was merged in, without conflicts, so the gate ran `%s` on the combined code instead of a new review. It failed:\n\n````\n%s\n````\n\nVERDICT: FAIL", short(a.Passed), c.Integration, c.Check, r.Output)
+	out := []Action{
+		PostReview{pr.N, fmt.Sprintf("**Codex review** (round %d, tests only, commit `%s`)\n\n%s", a.Round, short(pr.SHA), body)},
+		Log{fmt.Sprintf("#%d catch-up end %s %ds tests FAIL", pr.N, short(pr.SHA), r.Seconds)},
+		SetStatus{pr.SHA, "failure", "FAIL"},
+	}
+	if a.Round < c.MaxRounds {
+		out = append(out, Redispatch{pr, fmt.Sprintf("It failed review round %d. Fix each finding, or dismiss it with proof in a PR comment. The review:\n%s", a.Round, body)})
+	}
+	return out
+}

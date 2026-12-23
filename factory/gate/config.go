@@ -38,6 +38,8 @@ type Config struct {
 	GeminiWatch      bool
 	GeminiModel      string
 	TmuxBin          string
+	Check            string
+	CatchUp          bool
 }
 
 func (c Config) Bot() string   { return c.AppSlug + "[bot]" }
@@ -128,6 +130,8 @@ func loadConfig(dir, factory, name string) (Config, error) {
 		GeminiWatch:      env["GEMINI_WATCH"] == "1",
 		GeminiModel:      str("GEMINI_MODEL", "gemini-4-neon-high"),
 		TmuxBin:          str("TMUX_BIN", "/opt/homebrew/bin/tmux"),
+		Check:            env["CHECK"],
+		CatchUp:          env["CATCH_UP"] == "1" && env["CHECK"] != "",
 	}
 	if len(bad) > 0 {
 		return Config{}, fmt.Errorf("%s: not a number: %s", name, strings.Join(bad, ", "))

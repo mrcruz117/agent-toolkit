@@ -1,0 +1,166 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDecideCatchUp(t *testing.T) {
+	on := cfg
+	on.CatchUp = true
+	none := &Status{State: "none"}
+	f := fakePR{status: none, base: "b", ticket: "TES-1", rounds: 1, passed: "aaaaaaaaaa"}
+	last := func(c Config, f fakePR, pr PR) string {
+		as := decidePR(c, now, pr, f)
+		return keys(as[len(as)-1])
+	}
+	if got := last(on, f, feat); !strings.HasPrefix(got, "catch-up #7 round 2") {
+		t.Error(got)
+	}
+	if got := last(cfg, f, feat); !strings.HasPrefix(got, "review #7") {
+		t.Errorf("switched off: %s", got)
+	}
+	asked := feat
+	asked.Labels = []string{"rereview"}
+	if got := last(on, f, asked); strings.Contains(got, "catch-up") || !strings.Contains(got, "review #7") {
+		t.Errorf("rereview: %s", got)
+	}
+}
+
+func TestCatchUp(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		status       string
+		check        string
+		want, not    string
+	}{
+		{"clean merge, tests pass", "merge", "success PASS", "grep -q dev2 dev.txt && grep -q mine pr.txt && [ -z \"$(ls -A \"$HOME\")\" ]", "merged (squash)", "REVIEW"},
+		{"caught up twice", "merge2", "success PASS", "true", "merged (squash)", "REVIEW"},
+		{"tests fail", "merge", "success PASS", "echo boom; exit 1", "tests FAIL", "merged"},
+		{"tests hang", "merge", "success PASS", "sleep 60 & sleep 60", "REVIEW", "merged"},
+		{"ordinary commit", "commit", "success PASS", "true", "REVIEW", "catch-up"},
+		{"commit after the merge", "merge+commit", "success PASS", "true", "REVIEW", "catch-up"},
+		{"edit inside the merge", "evil", "success PASS", "true", "REVIEW", "merged"},
+		{"conflict fixed by hand", "conflict", "success PASS", "true", "REVIEW", "merged"},
+		{"merge of another branch", "other", "success PASS", "true", "REVIEW", "merged"},
+		{"last verdict failed", "merge", "failure FAIL", "true", "REVIEW", "catch-up"},
+		{"re-review was asked", "merge", "error Re-review requested", "true", "REVIEW", "catch-up"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			git := func(args ...string) string {
+				cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+				out, err := cmd.CombinedOutput()
+				if err != nil && args[0] != "merge" {
+					t.Fatalf("git %v: %s", args, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			put := func(file, text string) { os.WriteFile(filepath.Join(dir, file), []byte(text), 0o644) }
+			commit := func(file, text string) string {
+				put(file, text)
+				git("add", "-A")
+				git("commit", "-q", "-m", file)
+				return git("rev-parse", "HEAD")
+			}
+			git("init", "-q", "-b", "dev")
+			commit("dev.txt", "dev1\n")
+			git("checkout", "-q", "-b", "pr")
+			passed := commit("pr.txt", "mine\n")
+			if tc.change == "conflict" {
+				passed = commit("dev.txt", "mine\n")
+			}
+			git("checkout", "-q", "dev")
+			commit("dev.txt", "dev2\n")
+			git("checkout", "-q", "-b", "other")
+			commit("other.txt", "other\n")
+			git("checkout", "-q", "pr")
+			switch tc.change {
+			case "commit":
+				commit("pr.txt", "more\n")
+			case "evil":
+				git("merge", "-q", "--no-commit", "--no-ff", "dev")
+				commit("pr.txt", "sneaky\n")
+			case "conflict":
+				git("merge", "-q", "dev")
+				commit("dev.txt", "both\n")
+			case "other":
+				git("merge", "-q", "--no-edit", "--no-ff", "other")
+			default:
+				git("merge", "-q", "--no-edit", "--no-ff", "dev")
+			}
+			if tc.change == "merge+commit" {
+				commit("pr.txt", "more\n")
+			}
+			if tc.change == "merge2" {
+				git("checkout", "-q", "dev")
+				commit("dev.txt", "dev3\n")
+				git("checkout", "-q", "pr")
+				git("merge", "-q", "--no-edit", "--no-ff", "dev")
+			}
+			head := git("rev-parse", "HEAD")
+
+			f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+				sha := filepath.Base(p)
+				switch {
+				case strings.Contains(p, "/git/commits/"):
+					var ps []string
+					for _, s := range strings.Fields(git("rev-list", "--parents", "-n", "1", sha))[1:] {
+						ps = append(ps, fmt.Sprintf(`{"sha":%q}`, s))
+					}
+					return 200, `{"parents":[` + strings.Join(ps, ",") + `]}`
+				case m == "GET" && strings.HasSuffix(p, "/statuses"):
+					if strings.Contains(p, passed) {
+						state, desc, _ := strings.Cut(tc.status, " ")
+						return 200, fmt.Sprintf(`[{"state":%q,"description":%q,"context":"codex-review","creator":{"login":"[bot]"}}]`, state, desc)
+					}
+					return 200, "[]"
+				case strings.Contains(p, "/compare/"):
+					return 200, `{"behind_by":0,"merge_base_commit":{"sha":"base1"}}`
+				case m == "GET" && (strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews") || strings.HasSuffix(p, "/pulls")):
+					return 200, "[]"
+				case strings.HasPrefix(p, "/repos/own/lab/issues/"):
+					return 200, `{"number":1,"title":"t","body":"b"}`
+				}
+				return 200, "{}"
+			}}
+			r, _ := testRunner(t, f)
+			old := catchUpLimit
+			catchUpLimit = 10 * time.Second
+			if tc.name == "tests hang" {
+				catchUpLimit = time.Second
+			}
+			defer func() { catchUpLimit = old }()
+			r.w.origin, r.w.c.Tracker, r.w.c.ReviewsAtOnce = dir, "github", 2
+			r.w.c.CatchUp, r.w.c.Check = true, tc.check
+			writeFile(r.w.c.bumpedFile(8), "8 1\n")
+			var logs []string
+			r.log = func(s string) { logs = append(logs, s) }
+			r.review = func(a Review) (ReviewResult, bool) { logs = append(logs, "REVIEW"); return ReviewResult{}, false }
+			r.catchUp = func(a CatchUp) (CatchUpResult, bool) {
+				return r.vendor.runCatchUp(r, a, func() bool { return true })
+			}
+			runPRs(r, []PR{{N: 8, SHA: head, Base: "dev", Head: "pr", Body: "Ticket: #1"}}, func() bool { return true })
+			all := strings.Join(logs, "\n")
+			if !strings.Contains(all, tc.want) || strings.Contains(all, tc.not) {
+				t.Errorf("logs:\n%s", all)
+			}
+			t.Log(all)
+			posted := strings.Join(f.calls, "\n")
+			if failed := strings.Contains(posted, "boom") && strings.Contains(posted, "VERDICT: FAIL"); failed != (tc.name == "tests fail") {
+				t.Errorf("failure posted: %v", failed)
+			}
+			if tc.want != "REVIEW" && r.w.c.bumped(8) {
+				t.Error("stamp left")
+			}
+			if left, _ := filepath.Glob(filepath.Join(r.w.c.Dir, "catchup", "*")); len(left) > 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
