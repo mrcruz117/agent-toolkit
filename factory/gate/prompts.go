@@ -188,8 +188,12 @@ func afterReview(c Config, pr PR, round int, r ReviewResult) []Action {
 	if shown == "" {
 		shown = "no verdict"
 	}
+	note := ""
+	if c.OneReview && verdict == "VERDICT: FAIL" {
+		note = oneReviewNote(c)
+	}
 	out := []Action{
-		PostReview{pr.N, fmt.Sprintf("**Codex review** (round %d, [session](https://chatgpt.com/local/%s), commit `%s`)\n\n%s", round, r.Thread, short(pr.SHA), answer)},
+		PostReview{pr.N, fmt.Sprintf("**Codex review** (round %d, [session](https://chatgpt.com/local/%s), commit `%s`)\n\n%s%s", round, r.Thread, short(pr.SHA), note, answer)},
 		Log{fmt.Sprintf("#%d review end %s %ds %s", pr.N, short(pr.SHA), r.Seconds, shown)},
 		Log{fmt.Sprintf("#%d review meta %s thread=%s skill=%s", pr.N, short(pr.SHA), r.Thread, r.Skill)},
 	}

@@ -205,10 +205,12 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 		switch {
 		case c.bumped(p.N):
 			return 0
-		case p.next():
+		case c.OneReview && p.fixed():
 			return 1
+		case p.next():
+			return 2
 		}
-		return 2
+		return 3
 	}
 	slices.SortStableFunc(prs, func(a, b PR) int { return rank(a) - rank(b) })
 	var wg sync.WaitGroup
@@ -238,7 +240,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 				if again {
 					w.reviewAgain(pr.N, false)
 				}
-				if own.updated && c.bumped(pr.N) {
+				if own.updated && (c.bumped(pr.N) || c.OneReview && pr.fixed()) {
 					if sha := w.headAfter(pr); sha != "" {
 						pr.SHA = sha
 						prs = append([]PR{pr}, prs...)
@@ -246,7 +248,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 					}
 				}
 				if own.updated && pr.next() {
-					prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return rank(p) == 2 })
+					prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return rank(p) == 3 })
 				}
 			}
 		})

@@ -39,6 +39,8 @@ type PRFacts interface {
 	MergeBase() (string, bool)
 	Behind() (int, bool)
 	PassedBefore() string
+	LastVerdict() (string, bool)
+	Fixed() (Fixed, bool)
 	FactoryBlock(file, ref string) string
 	Ticket() (string, bool)
 	FailRounds() (int, bool)
@@ -115,6 +117,9 @@ func decideFeature(c Config, now time.Time, pr PR, f PRFacts) []Action {
 	case "success":
 		return []Action{Land{pr, false}}
 	case "failure":
+		if st.Desc == "FAIL" && c.OneReview && pr.fixed() {
+			break
+		}
 		if st.Desc == "FAIL" {
 			if park := parkIfSpent(c, pr, f); park != nil {
 				return park
@@ -126,6 +131,10 @@ func decideFeature(c Config, now time.Time, pr PR, f PRFacts) []Action {
 		case "Merge conflict":
 			return stalledFix(c, now, pr, st, f)
 		case "Re-review requested":
+		case needsFixed:
+			if c.OneReview && !pr.fixed() {
+				return nil
+			}
 		case "No linked ticket":
 			if _, ok := f.Ticket(); !ok {
 				return nil
@@ -146,6 +155,24 @@ func decideFeature(c Config, now time.Time, pr PR, f PRFacts) []Action {
 }
 
 func reviewPath(c Config, pr PR, st Status, f PRFacts) []Action {
+	var fixed Fixed
+	if c.OneReview {
+		reviewed, ok := f.LastVerdict()
+		if !ok {
+			return nil
+		}
+		if reviewed != "" && (st.Desc == "Re-review requested" || f.PassedBefore() == "") {
+			if !pr.fixed() {
+				return needFix(c, pr, st)
+			}
+			if fixed, ok = f.Fixed(); !ok {
+				return nil
+			}
+			if fixed.Cancel != "" {
+				return cancelFixed(c, pr, st, fixed.Cancel)
+			}
+		}
+	}
 	files, ok := f.Files()
 	if !ok {
 		return nil
@@ -193,9 +220,12 @@ func reviewPath(c Config, pr PR, st Status, f PRFacts) []Action {
 	if !ok {
 		return out
 	}
-	if c.CatchUp && st.Desc != "Re-review requested" {
+	if fixed.SHA != "" {
+		return append(out, CatchUp{pr, fixed.SHA, ticket, rounds + 1, true})
+	}
+	if (c.CatchUp || c.OneReview) && st.Desc != "Re-review requested" {
 		if passed := f.PassedBefore(); passed != "" {
-			return append(out, CatchUp{pr, passed, ticket, rounds + 1})
+			return append(out, CatchUp{pr, passed, ticket, rounds + 1, false})
 		}
 	}
 	return append(out, Review{pr, ticket, rounds + 1})
@@ -232,7 +262,7 @@ func decideUpdateFailed(c Config, pr PR, errText string, f PRFacts) []Action {
 
 func parkIfSpent(c Config, pr PR, f PRFacts) []Action {
 	rounds, ok := f.FailRounds()
-	if !ok || rounds < c.MaxRounds {
+	if !ok || rounds < c.MaxRounds || c.OneReview {
 		return nil
 	}
 	return []Action{
