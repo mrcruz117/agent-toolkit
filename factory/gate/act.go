@@ -25,6 +25,10 @@ type Runner struct {
 	relist  func() ([]PR, error)
 
 	reviewsUntil time.Time
+	line, tests  bool
+	handOver     bool
+	tested       bool
+	mustReview   bool
 }
 
 func (r *Runner) run(as []Action) bool {
@@ -140,7 +144,11 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		}
 		return try(gh.Do("POST", repo+"/labels", map[string]string{"name": a.Name, "description": a.Desc}, nil)), false
 	case Merge:
-		return try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/merge", repo, a.N), map[string]string{"merge_method": a.Method, "sha": a.SHA}, nil)), false
+		ok := try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/merge", repo, a.N), map[string]string{"merge_method": a.Method, "sha": a.SHA}, nil))
+		if ok {
+			os.Remove(c.bumpedFile(a.N))
+		}
+		return ok, false
 	case UpdateBranch:
 		ok := try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/update-branch", repo, a.N), map[string]string{"expected_head_sha": a.SHA}, nil))
 		r.updated = r.updated || ok
@@ -153,6 +161,18 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		}
 		return true, false
 	case Land:
+		if r.line && !r.tests && r.w.testingPR != 0 {
+			as := decideLand(c, a.PR, a.Ask, &livePR{w: r.w, pr: a.PR})
+			if len(as) == 0 {
+				return true, false
+			}
+			if _, merges := as[0].(Try); !merges {
+				return true, !r.run(as)
+			}
+			r.log(fmt.Sprintf("#%d merge waits for #%d, which is being tested", a.PR.N, r.w.testingPR))
+			r.handOver = true
+			return true, !r.run([]Action{Stamp{c.bumpedFile(a.PR.N), a.PR.SHA}})
+		}
 		r.w.waitForAgain(a.PR.N, r.log)
 		return true, !r.run(decideLand(c, a.PR, a.Ask, &livePR{w: r.w, pr: a.PR}))
 	case Redispatch:
@@ -276,6 +296,13 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 	case BuildFailed:
 		return true, !r.run(decideBuildFailed(a, r.w.held(), r.w.lastErrLine(a.Ticket, a.Builder)))
 	case Review:
+		if r.line && r.tests {
+			r.handOver = true
+			if r.tested {
+				return true, !r.run([]Action{SetStatus{a.PR.SHA, "error", "Re-review requested"}})
+			}
+			return true, false
+		}
 		if !r.reviewsUntil.IsZero() && time.Now().After(r.reviewsUntil) {
 			r.log(fmt.Sprintf("#%d review waits for the next pass", a.PR.N))
 			return true, !r.run([]Action{SetStatus{a.PR.SHA, "error", "Re-review requested"}})
@@ -294,6 +321,17 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		os.Remove(c.bumpedFile(a.PR.N))
 		return true, !r.run(afterReview(c, a.PR, a.Round, res))
 	case CatchUp:
+		if r.line && !r.tests {
+			if r.mustReview && c.OneReview {
+				return true, true
+			}
+			if r.mustReview {
+				return true, !r.run([]Action{Review{a.PR, a.Ticket, a.Round}})
+			}
+			r.handOver = true
+			return true, !r.run([]Action{Stamp{c.bumpedFile(a.PR.N), a.PR.SHA}})
+		}
+		r.tested = true
 		res, ok := r.catchUp(a)
 		if !ok {
 			return false, false
