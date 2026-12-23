@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,7 @@ type Runner struct {
 	lastErr string
 	vars    map[string]string
 	got     map[string]string
+	updated bool
 }
 
 func (r *Runner) run(as []Action) bool {
@@ -136,7 +138,9 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 	case Merge:
 		return try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/merge", repo, a.N), map[string]string{"merge_method": a.Method, "sha": a.SHA}, nil)), false
 	case UpdateBranch:
-		return try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/update-branch", repo, a.N), map[string]string{"expected_head_sha": a.SHA}, nil)), false
+		ok := try(gh.Do("PUT", fmt.Sprintf("%s/pulls/%d/update-branch", repo, a.N), map[string]string{"expected_head_sha": a.SHA}, nil))
+		r.updated = r.updated || ok
+		return ok, false
 	case UpdateFailed:
 		return true, !r.run(decideUpdateFailed(c, a.PR, r.lastErr, &livePR{w: r.w, pr: a.PR}))
 	case ConflictIfUnmergeable:
@@ -145,6 +149,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		}
 		return true, false
 	case Land:
+		r.w.waitForAgain(a.PR.N, r.log)
 		return true, !r.run(decideLand(c, a.PR, a.Ask, &livePR{w: r.w, pr: a.PR}))
 	case Redispatch:
 		return true, !r.run(decideRedispatch(c, r.w.now(), a.PR, a.Task, &livePR{w: r.w, pr: a.PR}, r.w.builderPrompt))
@@ -161,6 +166,17 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 			return true, false
 		}
 		if ref := pr.Head.Ref; ref != "" && ref != c.Integration && ref != c.Default {
+			stacked, err := pages[struct{ Number int }](gh, fmt.Sprintf("%s/pulls?state=open&per_page=100&base=%s", repo, url.QueryEscape(ref)))
+			for _, s := range stacked {
+				if err = gh.Do("PATCH", fmt.Sprintf("%s/pulls/%d", repo, s.Number), map[string]string{"base": c.Integration}, nil); err != nil {
+					break
+				}
+				r.log(fmt.Sprintf("#%d now based on %s (was %s)", s.Number, c.Integration, ref))
+			}
+			if err != nil {
+				r.log(fmt.Sprintf("#%d branch %s kept: moving the PRs based on it failed", a.N, ref))
+				return try(err), false
+			}
 			try(gh.Do("DELETE", fmt.Sprintf("%s/git/refs/heads/%s", repo, ref), nil, nil))
 		}
 		return true, false
@@ -267,6 +283,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 			r.w.alerts.surprise("Codex review ended without a verdict", detail)
 		}
 		r.w.alerts.outcome("review", bad, detail)
+		os.Remove(c.bumpedFile(a.PR.N))
 		return true, !r.run(afterReview(c, a.PR, a.Round, res))
 	case StartArchive:
 		return r.vendor.startArchive() == nil, false

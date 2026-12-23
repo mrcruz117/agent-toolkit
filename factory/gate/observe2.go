@@ -11,6 +11,17 @@ import (
 	"time"
 )
 
+func (w *World) headAfter(pr PR) string {
+	for range 10 {
+		var now struct{ Head struct{ SHA string } }
+		if w.gh.Do("GET", fmt.Sprintf("repos/%s/pulls/%d", w.c.Repo, pr.N), nil, &now) == nil && now.Head.SHA != "" && now.Head.SHA != pr.SHA {
+			return now.Head.SHA
+		}
+		time.Sleep(time.Second)
+	}
+	return ""
+}
+
 func (w *World) openPRs() ([]PR, error) {
 	type ghPR struct {
 		Number int

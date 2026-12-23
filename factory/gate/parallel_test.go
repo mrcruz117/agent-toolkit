@@ -91,3 +91,127 @@ func TestReviewCutOff(t *testing.T) {
 		t.Errorf("a verdict did not clear the count: %s", got)
 	}
 }
+
+func TestNextLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		behind int
+		want   string
+	}{
+		{"up to date", 0, "review 6, review 4, review 9, review 5"},
+		{"behind", 1, "update 6, update 4"},
+	} {
+		var did []string
+		f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+			switch {
+			case m == "GET" && (strings.HasSuffix(p, "/statuses") || strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews")):
+				return 200, "[]"
+			case strings.Contains(p, "/compare/"):
+				return 200, fmt.Sprintf(`{"behind_by":%d,"merge_base_commit":{"sha":"base1"}}`, tc.behind)
+			case strings.HasSuffix(p, "/update-branch"):
+				did = append(did, "update "+strings.Split(p, "/")[5])
+			case strings.HasPrefix(p, "/repos/own/lab/issues/"):
+				return 200, `{"number":1,"title":"t","body":"b"}`
+			}
+			return 200, "{}"
+		}}
+		r, _ := testRunner(t, f)
+		r.log = func(string) {}
+		r.w.c.Tracker, r.w.c.ReviewsAtOnce = "github", 2
+		r.review = func(a Review) (ReviewResult, bool) {
+			did = append(did, fmt.Sprintf("review %d", a.PR.N))
+			return ReviewResult{}, false
+		}
+		var prs []PR
+		for _, n := range []int{9, 6, 5, 4} {
+			pr := PR{N: n, SHA: fmt.Sprintf("%d%s", n, sha), Base: "dev", Head: fmt.Sprintf("b%d", n), Body: "Ticket: #1"}
+			if n%2 == 0 {
+				pr.Labels = []string{"next"}
+			}
+			prs = append(prs, pr)
+		}
+		runPRs(r, prs, func() bool { return true })
+		if got := strings.Join(did, ", "); got != tc.want {
+			t.Errorf("%s: %s", tc.name, got)
+		}
+	}
+}
+
+func TestBumpedPRMergesFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name, slow string
+		merges     string
+		reviews    map[int]int
+	}{
+		{"passes again", "VERDICT: PASS", "8, 9", map[int]int{8: 1, 9: 2}},
+		{"fails", "VERDICT: FAIL", "9", map[int]int{8: 1, 9: 1}},
+		{"cut off", "", "9", map[int]int{8: 1, 9: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			dev := 0
+			base, head := map[string]int{"8a": 0, "9a": 0}, map[string]string{"8": "8a", "9": "9a"}
+			var merges []string
+			f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+				mu.Lock()
+				defer mu.Unlock()
+				parts := strings.Split(p, "/")
+				switch {
+				case strings.HasSuffix(p, "/merge"):
+					dev++
+					merges = append(merges, parts[5])
+				case strings.HasSuffix(p, "/update-branch"):
+					head[parts[5]] += "a"
+					base[head[parts[5]]] = dev
+				case strings.Contains(p, "/compare/"):
+					sha := p[strings.LastIndex(p, ".")+1:]
+					return 200, fmt.Sprintf(`{"behind_by":%d,"merge_base_commit":{"sha":"base1"}}`, dev-base[sha])
+				case m == "GET" && (strings.HasSuffix(p, "/statuses") || strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews") || strings.HasSuffix(p, "/pulls")):
+					return 200, "[]"
+				case m == "GET" && len(parts) == 6 && parts[4] == "pulls":
+					return 200, fmt.Sprintf(`{"head":{"sha":%q,"ref":"b"}}`, head[parts[5]])
+				case strings.HasPrefix(p, "/repos/own/lab/issues/"):
+					return 200, `{"number":1,"title":"t","body":"b"}`
+				}
+				return 200, "{}"
+			}}
+			r, _ := testRunner(t, f)
+			codex := filepath.Join(r.w.c.Dir, "codex")
+			os.WriteFile(codex, []byte(`#!/bin/bash
+in=$(cat)
+v="VERDICT: PASS"
+echo '{"type":"thread.started","thread_id":"th"}'
+if [[ "$in" == *"--detach 8a"* ]]; then
+  v="`+tc.slow+`"
+  [ -n "$v" ] || exec sleep 30
+  sleep 1
+fi
+echo '{"type":"item.completed","item":{"phase":"final_answer","text":"'"$v"'"}}'
+`), 0o755)
+			r.w.c.Codex, r.w.c.ReviewsAtOnce, r.w.c.Tracker = codex, 2, "github"
+			r.w.c.ReviewTimeout, r.w.c.ReviewRetry = 2*time.Second, 2*time.Second
+			writeFile(r.w.c.bumpedFile(8), "8 1\n")
+			var logs []string
+			r.log = func(s string) { logs = append(logs, s) }
+			r.review = func(a Review) (ReviewResult, bool) {
+				return r.vendor.runReview(r, a, func() bool { return true })
+			}
+			runPRs(r, []PR{
+				{N: 9, SHA: "9a", Base: "dev", Head: "b9", Body: "Ticket: #1", Labels: []string{"next"}},
+				{N: 8, SHA: "8a", Base: "dev", Head: "b8", Body: "Ticket: #1"},
+			}, func() bool { return true })
+			all := strings.Join(logs, "\n")
+			if got := strings.Join(merges, ", "); got != tc.merges {
+				t.Errorf("merged %s\n%s", got, all)
+			}
+			for n, want := range tc.reviews {
+				if got := strings.Count(all, fmt.Sprintf("#%d review start", n)); got != want {
+					t.Errorf("#%d reviewed %d times\n%s", n, got, all)
+				}
+			}
+			if !strings.Contains(all, "#9 merge waits for #8") || r.w.c.bumped(8) || r.w.c.bumped(9) {
+				t.Errorf("wait or stamp wrong\n%s", all)
+			}
+		})
+	}
+}
