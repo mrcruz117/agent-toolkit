@@ -99,11 +99,15 @@ func TestNextLabel(t *testing.T) {
 		want   string
 	}{
 		{"up to date", 0, "review 6, review 4, review 9, review 5"},
-		{"behind", 1, "update 6, update 4"},
+		{"behind", 1, "update 6, review 6, update 4, review 4, update 9, review 9, update 5, review 5"},
 	} {
 		var did []string
 		f := &fakeAPI{reply: func(m, p, b string) (int, string) {
 			switch {
+			case m == "GET" && len(strings.Split(p, "/")) == 6 && strings.Contains(p, "/pulls/"):
+				return 200, `{"head":{"sha":"new"}}`
+			case strings.Contains(p, "/compare/") && strings.HasSuffix(p, "new"):
+				return 200, `{"behind_by":0,"merge_base_commit":{"sha":"base1"}}`
 			case m == "GET" && (strings.HasSuffix(p, "/statuses") || strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews")):
 				return 200, "[]"
 			case strings.Contains(p, "/compare/"):
@@ -213,5 +217,53 @@ echo '{"type":"item.completed","item":{"phase":"final_answer","text":"'"$v"'"}}'
 				t.Errorf("wait or stamp wrong\n%s", all)
 			}
 		})
+	}
+}
+
+func TestFreeSlotsFill(t *testing.T) {
+	oldEvery, oldFor := relistEvery, pickFor
+	relistEvery, pickFor = 20*time.Millisecond, 2*time.Second
+	defer func() { relistEvery, pickFor = oldEvery, oldFor }()
+	f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+		switch {
+		case m == "GET" && (strings.HasSuffix(p, "/statuses") || strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews")):
+			return 200, "[]"
+		case strings.Contains(p, "/compare/"):
+			return 200, `{"behind_by":0,"merge_base_commit":{"sha":"base1"}}`
+		case strings.HasPrefix(p, "/repos/own/lab/issues/"):
+			return 200, `{"number":1,"title":"t","body":"b"}`
+		}
+		return 200, "{}"
+	}}
+	r, _ := testRunner(t, f)
+	r.log = func(string) {}
+	r.w.c.Tracker, r.w.c.ReviewsAtOnce = "github", 4
+	pr := func(n int, sha string) PR { return PR{N: n, SHA: sha, Base: "dev", Head: "b", Body: "Ticket: #1"} }
+	open := []PR{pr(1, "1a")}
+	running, most := 0, 0
+	var did []string
+	r.relist = func() ([]PR, error) { return slices.Clone(open), nil }
+	r.review = func(a Review) (ReviewResult, bool) {
+		did = append(did, a.PR.SHA)
+		running++
+		most = max(most, running)
+		if a.PR.SHA == "1a" {
+			open = []PR{pr(1, "1b"), pr(2, "2a"), pr(3, "3a"), pr(4, "4a"), pr(5, "5a")}
+		}
+		r.w.mu.Unlock()
+		time.Sleep(200 * time.Millisecond)
+		r.w.mu.Lock()
+		running--
+		return ReviewResult{}, false
+	}
+	runPRs(r, slices.Clone(open), func() bool { return true })
+	slices.Sort(did)
+	if got := strings.Join(did, " "); got != "1a 1b 2a 3a 4a 5a" || most != 4 {
+		t.Errorf("reviewed %s, at most %d at once", got, most)
+	}
+	did, pickFor = nil, -1
+	runPRs(r, slices.Clone(open), func() bool { return true })
+	if len(did) > 0 {
+		t.Errorf("started %v after the time to pick was over", did)
 	}
 }
