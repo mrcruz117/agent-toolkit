@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestPages(t *testing.T) {
@@ -68,5 +73,49 @@ func TestLinearQuery(t *testing.T) {
 	}
 	if err := l.Query("q", map[string]any{"id": "bad"}, &out); err == nil || err.Error() != "linear: not found" {
 		t.Errorf("err %v", err)
+	}
+}
+
+func TestSendRetriesOnlyBeforeConnecting(t *testing.T) {
+	defer func(d time.Duration) { resendPause = d }(resendPause)
+	resendPause = 0
+	for _, c := range []struct {
+		name                   string
+		badDials               int
+		hangUp                 bool
+		wantDials, wantReached int
+		wantErr                bool
+	}{
+		{"blip", 2, false, 3, 1, false},
+		{"down", 9, false, 3, 0, true},
+		{"cut after sending", 0, true, 1, 1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dials, reached, body := 0, 0, ""
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached++
+				b, _ := io.ReadAll(r.Body)
+				body = string(b)
+				if c.hangUp {
+					panic(http.ErrAbortHandler)
+				}
+			}))
+			g := newGitHub(srv.URL, func() string { return "" })
+			g.hc.Transport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dials++
+				if dials <= c.badDials {
+					return nil, errors.New("handshake timeout")
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}}
+			err := g.Do("POST", "x", map[string]string{"a": "b"}, nil)
+			srv.Close()
+			if (err != nil) != c.wantErr || dials != c.wantDials || reached != c.wantReached {
+				t.Fatalf("err %v dials %d reached %d", err, dials, reached)
+			}
+			if reached > 0 && body != `{"a":"b"}` {
+				t.Fatalf("body %q", body)
+			}
+		})
 	}
 }

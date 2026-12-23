@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"regexp"
 	"strings"
 	"time"
@@ -33,7 +34,20 @@ func (e *httpError) Error() string {
 	return fmt.Sprintf("gh: %s (HTTP %d)", e.Body, e.Status)
 }
 
+var resendPause = 2 * time.Second
+
 func send(hc *http.Client, method, url string, header map[string]string, in, out any) (http.Header, error) {
+	for try := 1; ; try++ {
+		connected := false
+		h, err := sendOnce(hc, method, url, header, in, out, &connected)
+		if err == nil || connected || try == 3 {
+			return h, err
+		}
+		time.Sleep(resendPause)
+	}
+}
+
+func sendOnce(hc *http.Client, method, url string, header map[string]string, in, out any, connected *bool) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -46,6 +60,9 @@ func send(hc *http.Client, method, url string, header map[string]string, in, out
 	if err != nil {
 		return nil, err
 	}
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { *connected = true },
+	}))
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
