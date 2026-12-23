@@ -40,6 +40,7 @@ func (f *fakeAPI) server(t *testing.T) *httptest.Server {
 }
 
 func testRunner(t *testing.T, f *fakeAPI) (*Runner, []string) {
+	pollEvery = 5 * time.Millisecond
 	srv := f.server(t)
 	c := cfg
 	c.Dir = t.TempDir()

@@ -141,6 +141,7 @@ func TestOneReview(t *testing.T) {
 		not    string
 	}{
 		{name: "never reviewed", do: func(l *lab) {}, want: "REVIEW", not: "catch-up"},
+		{name: "labelled but never reviewed", do: func(l *lab) { l.label(5) }, want: "REVIEW", not: "catch-up"},
 		{name: "review without an answer is not one", do: func(l *lab) { l.verdict(10, "error", "No verdict on the last line", noAnswer) }, want: "REVIEW", not: "catch-up"},
 		{name: "fix without the label", do: func(l *lab) { failed(l); l.fix(20) }, want: "waits for the label", not: "REVIEW"},
 		{name: "failed and nothing done", do: failed, not: "#8"},

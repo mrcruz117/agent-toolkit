@@ -204,12 +204,16 @@ func pass(r *Runner, refresh func() bool) {
 
 var (
 	relistEvery = time.Minute
+	pollEvery   = time.Second
 	reviewsFor  = 40 * time.Minute
 	testsFor    = 70 * time.Minute
 )
 
 func runPRs(r *Runner, prs []PR, refresh func() bool) {
 	w, c := r.w, r.w.c
+	line := c.testLine() && !r.dry
+	toReview := map[int]bool{}
+	isTest := func(p PR) bool { return (c.bumped(p.N) || c.OneReview && p.fixed()) && !toReview[p.N] }
 	rank := func(p PR) int {
 		switch {
 		case c.bumped(p.N):
@@ -226,80 +230,110 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 	start, listed := time.Now(), time.Now()
 	handled, busy := map[string]bool{}, map[int]bool{}
 	key := func(p PR) string { return fmt.Sprint(p.N, p.SHA, p.Base, p.Labels) }
-	more := func() bool {
-		if r.relist == nil {
-			return len(prs) > 0
-		}
+	take := func(tests bool) (PR, bool) {
 		for {
-			if time.Since(start) > testsFor {
-				prs = nil
-				return false
+			age := time.Since(start)
+			if r.relist != nil && (age > testsFor || line && !tests && age > reviewsFor) {
+				return PR{}, false
 			}
-			if time.Since(listed) >= relistEvery && refresh() {
+			if r.relist != nil && time.Since(listed) >= relistEvery && refresh() {
 				listed = time.Now()
 				if fresh, err := r.relist(); err == nil {
 					prs = slices.DeleteFunc(fresh, func(p PR) bool { return busy[p.N] || handled[key(p)] })
 					slices.SortStableFunc(prs, byRank)
 				}
 			}
-			if time.Since(start) > reviewsFor {
-				prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return !c.bumped(p.N) && !(c.OneReview && p.fixed()) })
+			if r.relist != nil && age > reviewsFor {
+				prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return !isTest(p) })
 			}
-			if len(prs) > 0 {
-				return true
+			if i := slices.IndexFunc(prs, func(p PR) bool { return !line || isTest(p) == tests }); i >= 0 {
+				pr := prs[i]
+				prs = slices.Delete(slices.Clone(prs), i, i+1)
+				return pr, true
 			}
-			if len(busy) == 0 {
-				return false
+			if len(prs) == 0 && len(busy) == 0 || !line && r.relist == nil {
+				return PR{}, false
 			}
 			w.mu.Unlock()
-			time.Sleep(relistEvery / 4)
+			time.Sleep(pollEvery)
 			w.mu.Lock()
 		}
 	}
+	handle := func(pr PR, tests bool) (PR, bool) {
+		handled[key(pr)], busy[pr.N] = true, true
+		defer delete(busy, pr.N)
+		if !refresh() {
+			prs = nil
+			return PR{}, false
+		}
+		lp := &livePR{w: w, pr: pr}
+		if r.dry {
+			st, _ := lp.Status()
+			r.record(fmt.Sprintf("# #%d %s<-%s %s %q %s", pr.N, pr.Base, pr.Head, st.State, st.Desc, st.At.UTC().Format(time.RFC3339)))
+		}
+		own := *r
+		own.updated, own.handOver = false, false
+		own.line, own.tests, own.mustReview = line, tests, toReview[pr.N]
+		if r.relist != nil {
+			own.reviewsUntil = start.Add(reviewsFor)
+		}
+		again := !line && c.bumped(pr.N)
+		if again {
+			w.reviewAgain(pr.N, true)
+		}
+		if tests {
+			w.testingPR = pr.N
+		} else {
+			delete(toReview, pr.N)
+		}
+		own.run(decidePR(c, w.now(), pr, lp))
+		if tests {
+			w.testingPR = 0
+		}
+		if again {
+			w.reviewAgain(pr.N, false)
+		}
+		if own.handOver {
+			delete(handled, key(pr))
+			toReview[pr.N] = tests
+			pr.Labels = slices.DeleteFunc(slices.Clone(pr.Labels), func(l string) bool { return l == "rereview" })
+			return pr, true
+		}
+		if own.updated && (c.ReviewsAtOnce > 1 || c.OneReview && pr.fixed()) {
+			if sha := w.headAfter(pr); sha != "" {
+				pr.SHA = sha
+				return pr, true
+			}
+		}
+		if own.updated && pr.next() {
+			prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return rank(p) == 3 })
+		}
+		return PR{}, false
+	}
 	var wg sync.WaitGroup
-	for range max(1, c.ReviewsAtOnce) {
-		wg.Go(func() {
-			w.mu.Lock()
-			defer w.mu.Unlock()
-			for more() {
-				pr := prs[0]
-				prs = prs[1:]
-				handled[key(pr)], busy[pr.N] = true, true
-				if !refresh() {
-					prs = nil
-					return
-				}
-				lp := &livePR{w: w, pr: pr}
-				if r.dry {
-					st, _ := lp.Status()
-					r.record(fmt.Sprintf("# #%d %s<-%s %s %q %s", pr.N, pr.Base, pr.Head, st.State, st.Desc, st.At.UTC().Format(time.RFC3339)))
-				}
-				own := *r
-				own.updated = false
-				if r.relist != nil {
-					own.reviewsUntil = start.Add(reviewsFor)
-				}
-				again := c.bumped(pr.N)
-				if again {
-					w.reviewAgain(pr.N, true)
-				}
-				own.run(decidePR(c, w.now(), pr, lp))
-				delete(busy, pr.N)
-				if again {
-					w.reviewAgain(pr.N, false)
-				}
-				if own.updated && (c.ReviewsAtOnce > 1 || c.OneReview && pr.fixed()) {
-					if sha := w.headAfter(pr); sha != "" {
-						pr.SHA = sha
-						prs = append([]PR{pr}, prs...)
-						continue
-					}
-				}
-				if own.updated && pr.next() {
-					prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return rank(p) == 3 })
+	work := func(tests bool) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for {
+			pr, ok := take(tests)
+			if !ok {
+				return
+			}
+			again := true
+			for again {
+				pr, again = handle(pr, tests)
+				if again && (!tests || !isTest(pr)) {
+					prs = append([]PR{pr}, prs...)
+					break
 				}
 			}
-		})
+		}
+	}
+	for range max(1, c.ReviewsAtOnce) {
+		wg.Go(func() { work(false) })
+	}
+	if line {
+		wg.Go(func() { work(true) })
 	}
 	wg.Wait()
 }

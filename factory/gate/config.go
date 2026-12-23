@@ -43,8 +43,9 @@ type Config struct {
 	OneReview        bool
 }
 
-func (c Config) Bot() string   { return c.AppSlug + "[bot]" }
-func (c Config) Owner() string { o, _, _ := strings.Cut(c.Repo, "/"); return o }
+func (c Config) Bot() string    { return c.AppSlug + "[bot]" }
+func (c Config) testLine() bool { return c.ReviewsAtOnce > 1 && (c.CatchUp || c.OneReview) }
+func (c Config) Owner() string  { o, _, _ := strings.Cut(c.Repo, "/"); return o }
 
 func parseEnv(text string) map[string]string {
 	env := map[string]string{}

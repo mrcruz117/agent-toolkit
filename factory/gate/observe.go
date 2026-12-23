@@ -15,13 +15,16 @@ type World struct {
 	mu      sync.Mutex
 	testing sync.Mutex
 	origin  string
-	freed   *sync.Cond
-	again   map[int]bool
-	c       Config
-	gh      *GitHub
-	lin     *Linear
-	now     func() time.Time
-	alerts  *Alerts
+
+	testingPR int
+
+	freed  *sync.Cond
+	again  map[int]bool
+	c      Config
+	gh     *GitHub
+	lin    *Linear
+	now    func() time.Time
+	alerts *Alerts
 }
 
 func (w *World) reviewAgain(n int, on bool) {
