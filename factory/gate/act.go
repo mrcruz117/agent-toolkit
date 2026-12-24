@@ -53,7 +53,7 @@ func (r *Runner) dryStep(a Action) bool {
 	switch a := a.(type) {
 	case Land:
 		r.record(a.Key())
-		return r.run(decideLand(r.w.c, a.PR, a.Ask, &livePR{w: r.w, pr: a.PR}))
+		return r.run(decideLand(r.w.c, a, &livePR{w: r.w, pr: a.PR}))
 	case Redispatch:
 		r.record(a.Key())
 		return r.run(decideRedispatch(r.w.c, r.w.now(), a.PR, a.Task, &livePR{w: r.w, pr: a.PR}, r.w.builderPrompt))
@@ -165,7 +165,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		return true, false
 	case Land:
 		if r.line && !r.tests && r.w.testingPR != 0 {
-			as := decideLand(c, a.PR, a.Ask, &livePR{w: r.w, pr: a.PR})
+			as := decideLand(c, a, &livePR{w: r.w, pr: a.PR})
 			if len(as) == 0 {
 				return true, false
 			}
@@ -177,7 +177,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 			return true, !r.run([]Action{Stamp{c.bumpedFile(a.PR.N), a.PR.SHA}})
 		}
 		r.w.waitForAgain(a.PR.N, r.log)
-		return true, !r.run(decideLand(c, a.PR, a.Ask, &livePR{w: r.w, pr: a.PR}))
+		return true, !r.run(decideLand(c, a, &livePR{w: r.w, pr: a.PR}))
 	case Redispatch:
 		return true, !r.run(decideRedispatch(c, r.w.now(), a.PR, a.Task, &livePR{w: r.w, pr: a.PR}, r.w.builderPrompt))
 	case DeleteHead:
@@ -314,6 +314,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		if !ok {
 			return false, false
 		}
+		r.mustReview = false
 		v := verdictOf(res.Answer)
 		bad := v != "VERDICT: PASS" && v != "VERDICT: FAIL"
 		detail := fmt.Sprintf("#%d round %d, thread %s: %q", a.PR.N, a.Round, orNone(res.Thread), v)
@@ -345,7 +346,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 				return true, !r.run(needFix(c, a.PR, Status{}))
 			}
 		}
-		if res.Review == "" || c.OneReview {
+		if res.Review == "" || c.OneReview || a.first() {
 			os.Remove(c.bumpedFile(a.PR.N))
 		}
 		return true, !r.run(afterCatchUp(c, a, res))

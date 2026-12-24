@@ -115,7 +115,7 @@ func decideFeature(c Config, now time.Time, pr PR, f PRFacts) []Action {
 	var out []Action
 	switch st.State {
 	case "success":
-		return []Action{Land{pr, false}}
+		return []Action{Land{pr, false, strings.HasPrefix(st.Desc, testsPassed)}}
 	case "failure":
 		if st.Desc == "FAIL" && c.OneReview && pr.fixed() {
 			break
@@ -360,10 +360,11 @@ func conflict(c Config, pr PR) []Action {
 	}
 }
 
-func decideLand(c Config, pr PR, ask bool, f PRFacts) []Action {
+func decideLand(c Config, a Land, f PRFacts) []Action {
+	pr := a.PR
 	files, _ := f.Files()
 	if slices.ContainsFunc(files, workflows.MatchString) && !f.OwnerApproved() {
-		if !ask {
+		if !a.Ask {
 			return nil
 		}
 		return []Action{
@@ -384,6 +385,14 @@ func decideLand(c Config, pr PR, ask bool, f PRFacts) []Action {
 			try.Then = append(try.Then, Stamp{c.bumpedFile(pr.N), pr.SHA})
 			return []Action{try}
 		}
+	}
+	if c.CatchUp && !a.Tested {
+		ticket, hasTicket := f.Ticket()
+		rounds, ok := f.FailRounds()
+		if !hasTicket || !ok {
+			return nil
+		}
+		return []Action{CatchUp{pr, pr.SHA, ticket, rounds + 1, false}}
 	}
 	return []Action{Try{
 		Do: Merge{pr.N, pr.SHA, "squash"},
