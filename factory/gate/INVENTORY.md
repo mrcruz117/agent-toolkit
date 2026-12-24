@@ -6,6 +6,7 @@ Source: `factory.sh` at a508c6b (main) plus `gemini_waiting` from `experiments`.
 ## Config
 - Env file `~/.factory/<name>.env`: `KEY=value` lines, values may be quoted. Required: REPO, INTEGRATION, DEFAULT, APP_ID, CODEX_ENV, APP_SLUG. LINEAR_API_KEY required when TRACKER=linear.
 - Defaults: MAX_ROUNDS 3, CODEX `codex`, REVIEW_TIMEOUT 1800, REVIEW_RETRY_TIMEOUT 1800 (the limit after a review was cut off; cut off again: parked with a comment, not counted as a failed round), REVIEWS_AT_ONCE 1 (above 1: that many Codex reviews run side by side, everything else stays one at a time, and a PR behind `I` is updated and reviewed again instead of merged), STALE_PENDING 3600, ERROR_RETRY 600, TRACKER github, BUILDER_TIMEOUT 3600, GEMINI_LOCAL_MAX 2, TMUX_BIN `/opt/homebrew/bin/tmux`, GEMINI_MODEL `gemini-4-neon-high`, UPKEEP_REPORT_WAIT 14400, GEMINI_WATCH_EVERY 600, CATCH_UP off (`1`: row 46a; needs CHECK), ONE_REVIEW off (`1`: row 46b; needs CHECK).
+- REVIEWER `codex` (or `gemini`): who reviews. BACKUP_REVIEWER empty (or `gemini`): reviews while the Codex limit is used up (`account/rateLimits/read` at 100%, asked before each review and after one without an answer). Gemini runs here with `agy -p` in a clean clone under the temp folder: no network, nothing in the home folder. The gate runs CHECK first, one at a time, and gives it the result. It posts `**Gemini review**`, which counts like `**Codex review**`; log `review meta … by=gemini`. It never reviews a `gemini/` branch.
 - Unknown TRACKER → log `unknown tracker X`, exit 1.
 - PROTECTED `^(\.claude/skills/|\.agents/skills/)`, WORKFLOWS `^\.github/workflows/`.
 - Ticket ref regex: github `#[0-9]+`, linear `[A-Z][A-Z0-9]*-[0-9]+`. `ref_after(P, text)` = first match of `P\s*REF` (case-insensitive), upper-cased.
@@ -65,6 +66,7 @@ lock → token → upkeep_to_linear → upkeep_report_check → pickup → build
 35. St failure other desc (`Touches protected paths`, `Changes the factory block`) → stalled-fix check.
 36. St error `Merge conflict` → stalled-fix check.
 37. St error `Re-review requested` → log `#N retry after error`, review path.
+37a. Codex limit used up and no other reviewer may take the PR → status error `Waiting for Codex: its limit is used up`; log `#N review waits: Codex's limit is used up`; tried again after ERROR_RETRY.
 38. St error `No linked ticket` → still no ticket → nothing; ticket now → log `#N retry after error`, review path.
 39. St error other (`No verdict on the last line`, `Cannot update from I; see the gate log`) → after ERROR_RETRY: log `#N retry after error`, review path.
 40. St pending → after STALE_PENDING: log `#N stale pending`, review path.
@@ -89,7 +91,7 @@ Park if spent:
 48. fail_rounds ≥ MAX_ROUNDS → add label parked; comment `**Codex review** stopped after R failed rounds. Labelled parked. Stop working on this PR and report to the coordinator, who resolves it and removes the label.`; log `#N parked after R`.
 
 Review:
-49. Status pending `Codex is reviewing`; log `#N review start round R s7 ticket T`.
+49. Status pending `Codex is reviewing`, `Gemini is reviewing`; log `#N review start round R s7 ticket T`.
 50. Run `codex exec --skip-git-repo-check --cloud --env CODEX_ENV --json -` (no GH_TOKEN, timeout REVIEW_TIMEOUT). Id = first thread.started; answer = last item.completed final_answer.
 51. No answer but id → recover: `codex exec resume --skip-git-repo-check --cloud --json ID -` with the fixed re-ask text; retry every 30 s while err says `already has an active turn`, until REVIEW_TIMEOUT since start.
 52. Still none → answer `Codex ended without an answer.`

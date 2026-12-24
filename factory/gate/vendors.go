@@ -203,12 +203,12 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 	prompt := v.reviewPrompt(a, by)
 	v.w.mu.Unlock()
 	if by == "Gemini" {
-		thread, answer := v.geminiReview(a, prompt, limit)
+		thread, answer, cutOff := v.geminiReview(a, prompt, limit)
 		v.w.mu.Lock()
 		if !refresh() {
 			return ReviewResult{}, false
 		}
-		return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash(), Cuts: cut.N, CutOff: answer == "" && time.Since(start) >= limit, By: by}, true
+		return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash(), Cuts: cut.N, CutOff: cutOff, By: by}, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	cmd := exec.CommandContext(ctx, c.Codex, "exec", "--skip-git-repo-check", "--cloud", "--env", c.CodexEnv, "--json", "-")

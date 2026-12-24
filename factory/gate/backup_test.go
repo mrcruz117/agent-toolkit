@@ -51,6 +51,7 @@ func TestBackupReview(t *testing.T) {
 	}{
 		{"codex has room", `{"primary":{"usedPercent":99}}`, "exit 1", "claude/x", "**Codex review** (round 1, [session](https://chatgpt.com/local/th), commit `X`)\n\nVERDICT: PASS"},
 		{"codex is out", `{"primary":{"usedPercent":100}}`, `[ -f pr.txt ] && git rev-parse -q --verify origin/dev >/dev/null && echo '{"conversation_id":"g1","status":"SUCCESS","response":"Bad [x.sh](file:///Users/me/x.sh#L3).\nVERDICT: FAIL\n"}'`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nBad x.sh.\nVERDICT: FAIL"},
+		{"the gate runs the tests", `{"primary":{"usedPercent":100}}`, `case "$*" in *"It failed. The end of its output:"*boom*) v=FAIL ;; *) v=PASS ;; esac; case "$*" in *skip-permissions*) v=OPEN ;; *proceed-in-sandbox*) ;; *) v=OPEN ;; esac; echo "{\"status\":\"SUCCESS\",\"response\":\"VERDICT: $v\"}"`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nVERDICT: FAIL"},
 		{"gemini breaks", `{"primary":{"usedPercent":100}}`, "exit 1", "claude/x", "**Gemini review** (round 1, commit `X`)\n\nGemini ended without an answer."},
 		{"gemini hangs", `{"primary":{"usedPercent":100}}`, "sleep 30 & sleep 30", "claude/x", "**Gemini review** (round 1, commit `X`)\n\nGemini ended without an answer."},
 		{"gemini wrote it", `{"primary":{"usedPercent":100}}`, "exit 1", "gemini/x", ""},
@@ -75,6 +76,10 @@ echo '{"type":"item.completed","item":{"phase":"final_answer","text":"VERDICT: P
 			os.WriteFile(agy, []byte("#!/bin/bash\n"+tc.agy+"\n"), 0o755)
 			c := &r.w.c
 			c.Reviewer, c.Backup, c.Codex, c.Agy, c.ReviewTimeout = "codex", "gemini", codex, agy, 3*time.Second
+			if tc.name == "the gate runs the tests" {
+				c.Check = "echo boom; exit 1"
+			}
+			c.Name = strings.ReplaceAll(tc.name, " ", "-")
 			r.w.origin = origin
 			r.w.mu.Lock()
 			defer r.w.mu.Unlock()
@@ -84,6 +89,9 @@ echo '{"type":"item.completed","item":{"phase":"final_answer","text":"VERDICT: P
 			if d := time.Since(start); d > 15*time.Second {
 				t.Errorf("took %v", d)
 			}
+			if res.CutOff != (tc.name == "gemini hangs") {
+				t.Errorf("cut off: %v", res.CutOff)
+			}
 			got := ""
 			if ok {
 				got = afterReview(*c, pr, 1, res)[0].(PostReview).Body
@@ -91,7 +99,7 @@ echo '{"type":"item.completed","item":{"phase":"final_answer","text":"VERDICT: P
 			if want := strings.ReplaceAll(tc.want, "`X`", "`"+short(head)+"`"); got != want {
 				t.Errorf("got %q\nwant %q", got, want)
 			}
-			if left, _ := filepath.Glob(filepath.Join(c.Dir, "catchup", "*-review7")); left != nil {
+			if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "gate-"+c.Name+"-review7-*")); left != nil {
 				t.Errorf("left %v", left)
 			}
 		})

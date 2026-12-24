@@ -91,12 +91,30 @@ func (v Vendors) codexOut() bool {
 	return false
 }
 
-func (v Vendors) geminiReview(a Review, prompt string, limit time.Duration) (thread, answer string) {
+func lockedDown(home, dir string) string {
+	b, _ := json.Marshal(map[string]any{
+		"enableTerminalSandbox": true,
+		"toolPermission":        "proceed-in-sandbox",
+		"permissions": map[string][]string{
+			"allow": {"read_file(" + dir + ")", "write_file(" + dir + ")"},
+			"deny":  {"read_file(" + home + ")", "write_file(" + home + ")", "read_url(*)", "mcp(*)"},
+		},
+	})
+	return string(b)
+}
+
+func (v Vendors) geminiReview(a Review, prompt string, limit time.Duration) (thread, answer string, cutOff bool) {
 	c := v.w.c
-	dir := filepath.Join(c.Dir, "catchup", fmt.Sprintf("%s-review%d", c.Name, a.PR.N))
-	os.RemoveAll(dir)
-	defer os.RemoveAll(dir)
 	errPath := c.runs(fmt.Sprintf("%s-pr%d-gemini-review.err", c.Name, a.PR.N))
+	dir, err := os.MkdirTemp("", fmt.Sprintf("gate-%s-review%d-", c.Name, a.PR.N))
+	if err == nil {
+		defer os.RemoveAll(dir)
+		dir, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		writeFile(errPath, err.Error()+"\n")
+		return "", "", false
+	}
 	repo, env, err := cleanCopy(c, v.w.origin, v.w.gh.token(), dir, a.PR.SHA)
 	tmp := filepath.Join(dir, "tmp")
 	if err == nil {
@@ -109,12 +127,18 @@ func (v Vendors) geminiReview(a Review, prompt string, limit time.Duration) (thr
 	}
 	if err != nil {
 		writeFile(errPath, err.Error()+"\n")
-		return "", ""
+		return "", "", false
+	}
+	if c.Check != "" {
+		v.w.testing.Lock()
+		res := runCheck(c, repo, env, c.runs(fmt.Sprintf("%s-pr%d-%s.review-tests", c.Name, a.PR.N, short(a.PR.SHA))))
+		v.w.testing.Unlock()
+		prompt += "\n\n" + checkNote(c, res)
 	}
 	var stderr strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.Agy, "--sandbox", "--no-server", "--dangerously-skip-permissions", "--model", c.GeminiModel, "--output-format", "json", "-p", prompt)
+	cmd := exec.CommandContext(ctx, c.Agy, "--no-server", "--settings", lockedDown(os.Getenv("HOME"), dir), "--model", c.GeminiModel, "--output-format", "json", "-p", prompt)
 	cmd.Dir, cmd.Env, cmd.Stderr, cmd.WaitDelay = repo, append(cleanEnv(), "TMPDIR="+tmp), &stderr, 10*time.Second
 	cmd.Cancel = func() error {
 		for _, pid := range descendants(cmd.Process.Pid) {
@@ -128,9 +152,20 @@ func (v Vendors) geminiReview(a Review, prompt string, limit time.Duration) (thr
 		Status         string
 		Response       string
 	}
-	if json.Unmarshal(out, &res) != nil || res.Status != "SUCCESS" {
+	if json.Unmarshal(out, &res) != nil || res.Status != "SUCCESS" || res.Response == "" {
 		writeFile(errPath, fmt.Sprintf("%v\n%s\n%s\n", err, stderr.String(), out))
-		return res.ConversationID, ""
+		return res.ConversationID, "", ctx.Err() != nil
 	}
-	return res.ConversationID, strings.TrimRight(fileLink.ReplaceAllString(res.Response, "$1"), " \n")
+	return res.ConversationID, strings.TrimRight(fileLink.ReplaceAllString(res.Response, "$1"), " \n"), false
+}
+
+func checkNote(c Config, r CatchUpResult) string {
+	result := "It passed."
+	switch {
+	case r.Failed:
+		result = "It failed. The end of its output:\n" + r.Output
+	case r.Review != "":
+		result = "It did not finish: " + r.Review + "."
+	}
+	return fmt.Sprintf("The gate already ran the full check `%s` on this commit, outside your sandbox. That counts as your test run, so don't run all of it again; run single tests as you need them. Your sandbox has no network and can't reach files outside this directory. %s", c.Check, result)
 }
