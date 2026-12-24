@@ -9,10 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
 )
+
+var fileLink = regexp.MustCompile(`\[([^\]]*)\]\(file://[^)]*\)`)
 
 const waitingForCodex = "Waiting for Codex: its limit is used up"
 
@@ -129,5 +132,5 @@ func (v Vendors) geminiReview(a Review, prompt string, limit time.Duration) (thr
 		writeFile(errPath, fmt.Sprintf("%v\n%s\n%s\n", err, stderr.String(), out))
 		return res.ConversationID, ""
 	}
-	return res.ConversationID, strings.TrimRight(res.Response, " \n")
+	return res.ConversationID, strings.TrimRight(fileLink.ReplaceAllString(res.Response, "$1"), " \n")
 }

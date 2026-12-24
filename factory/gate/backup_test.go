@@ -50,7 +50,7 @@ func TestBackupReview(t *testing.T) {
 		name, limits, agy, branch, want string
 	}{
 		{"codex has room", `{"primary":{"usedPercent":99}}`, "exit 1", "claude/x", "**Codex review** (round 1, [session](https://chatgpt.com/local/th), commit `X`)\n\nVERDICT: PASS"},
-		{"codex is out", `{"primary":{"usedPercent":100}}`, `[ -f pr.txt ] && git rev-parse -q --verify origin/dev >/dev/null && echo '{"conversation_id":"g1","status":"SUCCESS","response":"Bad.\nVERDICT: FAIL\n"}'`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nBad.\nVERDICT: FAIL"},
+		{"codex is out", `{"primary":{"usedPercent":100}}`, `[ -f pr.txt ] && git rev-parse -q --verify origin/dev >/dev/null && echo '{"conversation_id":"g1","status":"SUCCESS","response":"Bad [x.sh](file:///Users/me/x.sh#L3).\nVERDICT: FAIL\n"}'`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nBad x.sh.\nVERDICT: FAIL"},
 		{"gemini breaks", `{"primary":{"usedPercent":100}}`, "exit 1", "claude/x", "**Gemini review** (round 1, commit `X`)\n\nGemini ended without an answer."},
 		{"gemini hangs", `{"primary":{"usedPercent":100}}`, "sleep 30 & sleep 30", "claude/x", "**Gemini review** (round 1, commit `X`)\n\nGemini ended without an answer."},
 		{"gemini wrote it", `{"primary":{"usedPercent":100}}`, "exit 1", "gemini/x", ""},
