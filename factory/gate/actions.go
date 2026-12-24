@@ -43,8 +43,9 @@ type Review struct {
 	Round  int
 }
 type Land struct {
-	PR  PR
-	Ask bool
+	PR     PR
+	Ask    bool
+	Tested bool
 }
 type Redispatch struct {
 	PR   PR
