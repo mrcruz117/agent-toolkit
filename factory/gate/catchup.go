@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -92,17 +93,8 @@ func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
 	dir := filepath.Join(c.Dir, "catchup", fmt.Sprintf("%s-pr%d", c.Name, a.PR.N))
 	os.RemoveAll(dir)
 	defer os.RemoveAll(dir)
-	repo, home := filepath.Join(dir, "repo"), filepath.Join(dir, "home")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		return CatchUpResult{Review: err.Error()}
-	}
-	env := append(slices.DeleteFunc(cleanEnv(), func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }), "HOME="+home)
-	if origin == "" {
-		origin = "https://github.com/" + c.Repo + ".git"
-	}
-	if err := fetchCopy(c, origin, repo, a.PR.SHA, append(slices.Clone(env), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
-		"GIT_CONFIG_VALUE_0=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)))); err != nil {
+	repo, env, err := cleanCopy(c, origin, token, dir, a.PR.SHA)
+	if err != nil {
 		return CatchUpResult{Review: err.Error()}
 	}
 	git := func(args ...string) (string, error) {
@@ -120,7 +112,28 @@ func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
 	return runCheck(c, repo, env, c.runs(fmt.Sprintf("%s-pr%d-%s.tests", c.Name, a.PR.N, short(a.PR.SHA))))
 }
 
+func cleanCopy(c Config, origin, token, dir, sha string) (string, []string, error) {
+	repo, home := filepath.Join(dir, "repo"), filepath.Join(dir, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return "", nil, err
+	}
+	env := append(slices.DeleteFunc(cleanEnv(), func(kv string) bool { return strings.HasPrefix(kv, "HOME=") }), "HOME="+home)
+	if origin == "" {
+		origin = "https://github.com/" + c.Repo + ".git"
+	}
+	if err := fetchCopy(c, origin, repo, sha, append(slices.Clone(env), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+		"GIT_CONFIG_VALUE_0=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)))); err != nil {
+		return "", nil, err
+	}
+	return repo, env, nil
+}
+
+var fetching sync.Mutex
+
 func fetchCopy(c Config, origin, repo, sha string, env []string) error {
+	fetching.Lock()
+	defer fetching.Unlock()
 	copyDir := filepath.Join(c.Dir, "catchup", c.Name+".git")
 	limit := fetchLimit
 	if exec.Command("git", "--git-dir="+copyDir, "rev-parse", "-q", "--verify", "refs/heads/"+c.Integration).Run() != nil {

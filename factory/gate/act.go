@@ -318,7 +318,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		bad := v != "VERDICT: PASS" && v != "VERDICT: FAIL"
 		detail := fmt.Sprintf("#%d round %d, thread %s: %q", a.PR.N, a.Round, orNone(res.Thread), v)
 		if bad {
-			r.w.alerts.surprise("Codex review ended without a verdict", detail)
+			r.w.alerts.surprise(res.by()+" review ended without a verdict", detail)
 		}
 		r.w.alerts.outcome("review", bad, detail)
 		os.Remove(c.bumpedFile(a.PR.N))

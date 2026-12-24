@@ -26,7 +26,7 @@ func (p *livePR) LastVerdict() (string, bool) {
 	last := ""
 	for _, r := range rs {
 		v := strings.TrimSpace(verdictOf(r.Body))
-		if r.User.Login == p.w.c.Bot() && strings.HasPrefix(r.Body, "**Codex review**") && (v == "VERDICT: PASS" || v == "VERDICT: FAIL") {
+		if r.User.Login == p.w.c.Bot() && isReview(r.Body) && (v == "VERDICT: PASS" || v == "VERDICT: FAIL") {
 			last = max(last, r.SubmittedAt)
 		}
 	}

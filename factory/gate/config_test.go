@@ -54,6 +54,8 @@ func TestLoadConfigErrors(t *testing.T) {
 		"missing repo":       "INTEGRATION=dev\nDEFAULT=main\nAPP_ID=1\nCODEX_ENV=e\nAPP_SLUG=gate\n",
 		"linear without key": minimalEnv + "TRACKER=linear\n",
 		"unknown tracker":    minimalEnv + "TRACKER=jira\n",
+		"unknown reviewer":   minimalEnv + "REVIEWER=llama\n",
+		"unknown backup":     minimalEnv + "BACKUP_REVIEWER=claude\n",
 		"bad number":         minimalEnv + "MAX_ROUNDS=three\n",
 	} {
 		if _, err := loadConfig(writeEnv(t, body), "/f", "p"); err == nil {

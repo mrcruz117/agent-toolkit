@@ -41,6 +41,9 @@ type Config struct {
 	Check            string
 	CatchUp          bool
 	OneReview        bool
+	Reviewer         string
+	Backup           string
+	Agy              string
 }
 
 func (c Config) Bot() string    { return c.AppSlug + "[bot]" }
@@ -133,6 +136,9 @@ func loadConfig(dir, factory, name string) (Config, error) {
 		GeminiModel:      str("GEMINI_MODEL", "gemini-4-neon-high"),
 		TmuxBin:          str("TMUX_BIN", "/opt/homebrew/bin/tmux"),
 		Check:            env["CHECK"],
+		Reviewer:         str("REVIEWER", "codex"),
+		Backup:           env["BACKUP_REVIEWER"],
+		Agy:              str("AGY", filepath.Join(os.Getenv("HOME"), ".local", "bin", "agy")),
 		CatchUp:          env["CATCH_UP"] == "1" && env["CHECK"] != "",
 	}
 	if env["ONE_REVIEW"] == "1" {
@@ -140,6 +146,12 @@ func loadConfig(dir, factory, name string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: ONE_REVIEW needs CHECK", name)
 		}
 		c.OneReview = true
+	}
+	if c.Reviewer != "codex" && c.Reviewer != "gemini" {
+		return Config{}, fmt.Errorf("%s: unknown REVIEWER %s", name, c.Reviewer)
+	}
+	if c.Backup != "" && c.Backup != "gemini" {
+		return Config{}, fmt.Errorf("%s: unknown BACKUP_REVIEWER %s", name, c.Backup)
 	}
 	if len(bad) > 0 {
 		return Config{}, fmt.Errorf("%s: not a number: %s", name, strings.Join(bad, ", "))

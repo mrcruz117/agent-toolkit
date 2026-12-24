@@ -51,7 +51,7 @@ function gateRuns() {
     } else if ((m = line.match(/^\S+ #(\d+) review end (\w+) (\d+)s (.*)$/))) {
       const r = open.get(m[1] + m[2]); if (r) { r.seconds = +m[3]; r.result = m[4].replace("VERDICT: ", ""); }
     } else if ((m = line.match(/^\S+ #(\d+) review (?:meta|tokens) (\w+) thread=(\S+)/))) {
-      const r = open.get(m[1] + m[2]); if (r) { r.id = m[3]; runs.push(r); open.delete(m[1] + m[2]); }
+      const r = open.get(m[1] + m[2]); if (r) { r.id = m[3]; if (line.endsWith(" by=gemini")) r.vendor = "gemini"; runs.push(r); open.delete(m[1] + m[2]); }
     } else if ((m = line.match(/^\S+ (\S+) (build|#(\d+) fix): (codex|gemini) dispatched run=(\S+)(?: log=(\S+))?/))) {
       runs.push({ at, vendor: m[4], role: m[3] ? "fix" : "build", pr: m[3] || "", ticket: m[1], id: m[5], log: m[6] });
     }
@@ -164,9 +164,9 @@ async function main() {
   }
   for (const { r, a } of gem) {
     const u = ag[r.id];
-    if (!a) notes.push(`gemini ${r.id.slice(0, 8)}: no CLI log in ${DIR}/runs`);
-    else if (!u && got.antigravity) notes.push(`gemini ${r.id.slice(0, 8)}: no web conversation matched`);
-    rows.push({ ...r, at: u?.started ? new Date(u.started) : r.at, web: u?.web, seconds: u?.seconds, in: u?.in, out: u?.out, cached: u?.cached, steps: u?.steps, url: u?.url || (u?.web && `https://antigravity.google.com/remote/${u.web}?project=${a.project}`), result: u?.title || "" });
+    if (!a && !r.role.startsWith("review")) notes.push(`gemini ${r.id.slice(0, 8)}: no CLI log in ${DIR}/runs`);
+    else if (a && !u && got.antigravity) notes.push(`gemini ${r.id.slice(0, 8)}: no web conversation matched`);
+    rows.push({ ...r, at: u?.started ? new Date(u.started) : r.at, web: u?.web, seconds: u?.seconds ?? r.seconds, in: u?.in, out: u?.out, cached: u?.cached, steps: u?.steps, url: u?.url || (u?.web && `https://antigravity.google.com/remote/${u.web}?project=${a.project}`), result: u?.title || r.result || "" });
   }
   for (const [id, s] of Object.entries(cl)) {
     if (!inWin(new Date(s.created))) continue;

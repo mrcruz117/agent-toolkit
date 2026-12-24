@@ -299,7 +299,7 @@ func (p *livePR) failRounds() (int, bool) {
 	}
 	n := 0
 	for _, r := range rs {
-		if r.User.Login != p.w.c.Bot() || r.SubmittedAt <= since || !strings.HasPrefix(r.Body, "**Codex review**") {
+		if r.User.Login != p.w.c.Bot() || r.SubmittedAt <= since || !isReview(r.Body) {
 			continue
 		}
 		b := trailingSpace.ReplaceAllString(r.Body, "")

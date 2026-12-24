@@ -66,7 +66,9 @@ agy_archive() {
 sessions() {
   awk '
     / review start / { t = $NF; n[t]++; at[t, n[t]] = $1; pr[t, n[t]] = substr($2, 2) }
-    / review meta / { split($6, a, "="); if (a[2] != "") print "codex", a[2], "-", substr($2, 2) }
+    / review meta / { split($6, a, "="); if (a[2] == "") next
+      if ($NF == "by=gemini") print "gemini", a[2], "review-" substr(a[2], 1, 8), substr($2, 2)
+      else print "codex", a[2], "-", substr($2, 2) }
     / dispatched run=/ {
       match($0, /run=[^ ]+/); id = substr($0, RSTART + 4, RLENGTH - 4)
       l = match($0, /log=[^ ]+/) ? substr($0, RSTART + 4, RLENGTH - 4) : id
@@ -109,7 +111,11 @@ for f in "$DIR"/factory-*.log; do
       gemini:local-*)
         c=$(grep -oE -m1 'Created conversation [0-9a-f-]+' "$DIR/local/$id/agy.log" 2>/dev/null | cut -d' ' -f3)
         [ -n "$c" ] && agy_rename "$c" "$l" && agy_archive "$l" ;;
-      gemini:*) agy_archive "$l" --remote-agent ;;
+      gemini:*)
+        case $l in
+          review-*) agy_rename "$id" "$l" && agy_archive "$l" ;;
+          *) agy_archive "$l" --remote-agent ;;
+        esac ;;
     esac
     case $? in
       0) echo "$id" >>"$DONE"; log "$name #$pr $v $id archived" ;;

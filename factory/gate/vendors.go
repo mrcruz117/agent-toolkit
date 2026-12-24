@@ -180,6 +180,16 @@ func codexOutput(b []byte) (thread, answer string, odd int) {
 
 func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResult, bool) {
 	c := v.w.c
+	v.w.mu.Unlock()
+	by := pickReviewer(c, a.PR.Head, v.codexOut)
+	v.w.mu.Lock()
+	wait := func() (ReviewResult, bool) {
+		r.run([]Action{SetStatus{a.PR.SHA, "error", waitingForCodex}, Log{fmt.Sprintf("#%d review waits: Codex's limit is used up", a.PR.N)}})
+		return ReviewResult{}, false
+	}
+	if by == "" {
+		return wait()
+	}
 	start := time.Now()
 	limit := c.ReviewTimeout
 	cut, _ := readStamped(c.cutFile(a.PR.N))
@@ -187,11 +197,19 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 		limit = c.ReviewRetry
 	}
 	r.run([]Action{
-		SetStatus{a.PR.SHA, "pending", "Codex is reviewing"},
+		SetStatus{a.PR.SHA, "pending", by + " is reviewing"},
 		Log{fmt.Sprintf("#%d review start round %d %s ticket %s", a.PR.N, a.Round, short(a.PR.SHA), a.Ticket)},
 	})
-	prompt := v.reviewPrompt(a)
+	prompt := v.reviewPrompt(a, by)
 	v.w.mu.Unlock()
+	if by == "Gemini" {
+		thread, answer := v.geminiReview(a, prompt, limit)
+		v.w.mu.Lock()
+		if !refresh() {
+			return ReviewResult{}, false
+		}
+		return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash(), Cuts: cut.N, CutOff: answer == "" && time.Since(start) >= limit, By: by}, true
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	cmd := exec.CommandContext(ctx, c.Codex, "exec", "--skip-git-repo-check", "--cloud", "--env", c.CodexEnv, "--json", "-")
 	cmd.Env, cmd.Stdin, cmd.WaitDelay = childEnv(c), strings.NewReader(prompt), 10*time.Second
@@ -202,12 +220,16 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 		answer = v.recover(thread, start, limit)
 	}
 	cutOff := answer == "" && time.Since(start) >= limit
+	ranOut := answer == "" && c.Backup != "" && v.codexOut()
 	v.w.mu.Lock()
 	if odd > 0 {
 		v.w.alerts.surprise("Codex sent output the gate could not read", fmt.Sprintf("Review of #%d: %d lines were not JSON.", a.PR.N, odd))
 	}
 	if !refresh() {
 		return ReviewResult{}, false
+	}
+	if ranOut {
+		return wait()
 	}
 	return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash(), Cuts: cut.N, CutOff: cutOff}, true
 }
@@ -236,7 +258,7 @@ func (v Vendors) recover(thread string, start time.Time, limit time.Duration) st
 	return ""
 }
 
-func (v Vendors) reviewPrompt(a Review) string {
+func (v Vendors) reviewPrompt(a Review, by string) string {
 	c, w := v.w.c, v.w
 	skill, _ := os.ReadFile(filepath.Join(c.Factory, "skills", "review", "SKILL.md"))
 	var tickets, specs, seen []string
@@ -259,7 +281,7 @@ func (v Vendors) reviewPrompt(a Review) string {
 	for _, cm := range cs {
 		comments = append(comments, ReviewNote{cm.User.Login, cm.Body})
 	}
-	return reviewPrompt(c, a.PR.SHA, skillBody(string(skill)), tickets, specs, priorRounds(c.Bot(), prior), prComments(c.Bot(), comments))
+	return reviewPrompt(c, by, a.PR.SHA, skillBody(string(skill)), tickets, specs, priorRounds(c.Bot(), prior), prComments(c.Bot(), comments))
 }
 
 func (v Vendors) skillHash() string {
