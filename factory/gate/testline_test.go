@@ -29,7 +29,7 @@ func TestOneAtATime(t *testing.T) {
 		switch {
 		case strings.HasSuffix(p, "/merge"):
 			sha := head[n]
-			if !(status[sha] == "review" && base[sha] == dev) && !(tested[sha] > 0 && behindAtTest[sha] == dev && base[sha] == dev) {
+			if tested[sha] == 0 || behindAtTest[sha] != dev || base[sha] != dev {
 				wrong++
 			}
 			dev++
@@ -137,9 +137,74 @@ func TestOneAtATime(t *testing.T) {
 	t.Logf("%d test runs, %d merges %v, first review after %v, at most %d reviews at once, last test after %v", runs, len(merged), merged, firstReview.Round(time.Millisecond), most, lastTested.Round(time.Millisecond))
 	slices.Sort(merged)
 	if strings.Join(merged, "") != "1234568" || wrong > 0 {
-		t.Errorf("merged %v, %d of them without a pass on the current dev\n%s", merged, wrong, all)
+		t.Errorf("merged %v, %d of them not tested on the current dev\n%s", merged, wrong, all)
 	}
 	if runs > 7 || most != 4 {
 		t.Errorf("%d test runs, %d reviews at once\n%s", runs, most, all)
+	}
+}
+
+func TestReviewPassIsTestedBeforeTheMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		atOnce  int
+		one     bool
+		results []CatchUpResult
+		merged  bool
+		want    []string
+		state   string
+	}{
+		{"passes", 4, true, []CatchUpResult{{}}, true, []string{"REVIEW", "TESTS"}, "success PASS: tests passed too, after the review"},
+		{"passes, one at a time", 1, false, []CatchUpResult{{}}, true, []string{"REVIEW", "TESTS"}, "success PASS: tests passed too, after the review"},
+		{"fails", 4, true, []CatchUpResult{{Failed: true, Output: "boom"}}, false, []string{"REVIEW", "TESTS"}, "failure FAIL"},
+		{"hangs", 1, false, []CatchUpResult{{Review: "slow", Hung: true}}, false, []string{"REVIEW", "TESTS"}, "failure FAIL"},
+		{"could not run, then passes", 4, true, []CatchUpResult{{Review: "no git"}, {}}, true, []string{"REVIEW", "TESTS", "TESTS"}, "success PASS: tests passed too, after the review"},
+		{"could not run, one at a time", 1, false, []CatchUpResult{{Review: "no git"}, {}}, true, []string{"REVIEW", "TESTS", "TESTS"}, "success PASS: tests passed too, after the review"},
+		{"could not run, dev moved, then passes", 4, true, []CatchUpResult{{Review: "no git"}, {}}, true, []string{"REVIEW", "TESTS", "TESTS"}, "success PASS: tests only, after a clean merge from dev on "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &lab{t: t, dir: t.TempDir(), statuses: map[string][]map[string]any{}}
+			l.git("init", "-q", "-b", "dev")
+			l.git("commit", "-q", "--allow-empty", "-m", "start")
+			l.commit("dev", "dev.txt", "dev1\n")
+			l.git("checkout", "-q", "-b", "pr")
+			l.commit("pr", "pr.txt", "mine\n")
+			l.pushed(0, "own")
+			l.commit("dev", "dev.txt", "dev2\n")
+			r, _ := testRunner(t, &fakeAPI{reply: l.reply})
+			c := &r.w.c
+			r.w.origin, c.Tracker, c.ReviewsAtOnce, c.CatchUp, c.OneReview, c.Check = l.dir, "github", tc.atOnce, true, tc.one, "true"
+			c.ErrorRetry = 0
+			var did []string
+			r.log = func(string) {}
+			r.review = func(a Review) (ReviewResult, bool) {
+				did = append(did, "REVIEW")
+				l.reviews = append(l.reviews, map[string]any{"body": "**Codex review**\n\nVERDICT: PASS", "submitted_at": "2026-01-01T00:10:00Z", "user": map[string]string{"login": "[bot]"}})
+				return ReviewResult{Answer: "VERDICT: PASS"}, true
+			}
+			r.catchUp = func(a CatchUp) (CatchUpResult, bool) {
+				if l.merged != "" {
+					t.Error("merged before the tests")
+				}
+				res := tc.results[0]
+				tc.results = tc.results[1:]
+				did = append(did, "TESTS")
+				return res, true
+			}
+			for n := len(tc.results); n > 0; n-- {
+				pr := PR{N: 8, SHA: l.head, Base: "dev", Head: "pr", Body: "Ticket: #1"}
+				runPRs(r, []PR{pr}, func() bool { return true })
+				if n > 1 {
+					if l.merged != "" {
+						t.Error("merged though the tests could not run")
+					}
+					l.behind = strings.Contains(tc.name, "dev moved")
+				}
+			}
+			st := l.statuses[l.head][0]
+			if got := fmt.Sprint(st["state"], " ", st["description"]); !strings.HasPrefix(got, tc.state) || !slices.Equal(did, tc.want) || (l.merged != "") != tc.merged {
+				t.Errorf("did %v, status %q, merged %q", did, got, l.merged)
+			}
+		})
 	}
 }

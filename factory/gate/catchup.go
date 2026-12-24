@@ -36,6 +36,10 @@ func (a CatchUp) Key() string {
 	return fmt.Sprintf("catch-up #%d round %d %s passed at %s", a.PR.N, a.Round, short(a.PR.SHA), short(a.Passed))
 }
 
+const testsPassed = "PASS: tests"
+
+func (a CatchUp) first() bool { return !a.Fixed && a.Passed == a.PR.SHA }
+
 type CatchUpResult struct {
 	Review  string
 	Dirty   bool
@@ -48,23 +52,38 @@ type CatchUpResult struct {
 func (p *livePR) PassedBefore() string {
 	sha := p.pr.SHA
 	for range 50 {
+		switch passed, ok := (&livePR{w: p.w, pr: PR{SHA: sha}}).verdict(); {
+		case !ok:
+			return ""
+		case passed:
+			return sha
+		}
 		var cm struct{ Parents []struct{ SHA string } }
 		if p.w.gh.Do("GET", fmt.Sprintf("repos/%s/git/commits/%s", p.w.c.Repo, sha), nil, &cm) != nil || len(cm.Parents) != 2 {
 			return ""
 		}
 		sha = cm.Parents[0].SHA
-		st, ok := (&livePR{w: p.w, pr: PR{SHA: sha}}).Status()
-		switch {
-		case !ok || st.State == "failure" || st.Desc == "Re-review requested":
-			return ""
-		case st.State == "success":
-			if strings.HasPrefix(st.Desc, "PASS") {
-				return sha
-			}
-			return ""
-		}
 	}
 	return ""
+}
+
+func (p *livePR) verdict() (passed, ok bool) {
+	if p.loadStatuses() != nil {
+		return false, false
+	}
+	for _, s := range p.statuses {
+		if s.Context != "codex-review" || s.Creator.Login != p.w.c.Bot() {
+			continue
+		}
+		if s.State == "failure" || s.Description == "Re-review requested" {
+			return false, false
+		}
+		if s.State == "success" {
+			passed = strings.HasPrefix(s.Description, "PASS")
+			return passed, passed
+		}
+	}
+	return false, true
 }
 
 func (v Vendors) runCatchUp(r *Runner, a CatchUp, refresh func() bool) (CatchUpResult, bool) {
@@ -72,6 +91,9 @@ func (v Vendors) runCatchUp(r *Runner, a CatchUp, refresh func() bool) (CatchUpR
 	what, since := "after a merge from "+c.Integration, "passed"
 	if a.Fixed {
 		what, since = "on the fixed PR", "labelled "+fixedLabel
+	}
+	if a.first() {
+		what = "before merging"
 	}
 	r.run([]Action{
 		SetStatus{a.PR.SHA, "pending", "Running the tests " + what},
@@ -257,10 +279,11 @@ func lastLine(out string, err error) string {
 
 func afterCatchUp(c Config, a CatchUp, r CatchUpResult) []Action {
 	pr := a.PR
-	if c.OneReview && r.Hung {
+	stays := c.OneReview || a.first()
+	if stays && r.Hung {
 		r = CatchUpResult{Failed: true, Output: r.Review, Seconds: r.Seconds}
 	}
-	if c.OneReview && r.Review != "" {
+	if stays && r.Review != "" {
 		out := []Action{Log{fmt.Sprintf("#%d catch-up end %s %ds: %s", pr.N, short(pr.SHA), r.Seconds, r.Review)}}
 		switch {
 		case r.Dirty && a.Fixed:
@@ -277,21 +300,27 @@ func afterCatchUp(c Config, a CatchUp, r CatchUpResult) []Action {
 		}
 	}
 	if !r.Failed {
-		desc := fmt.Sprintf("PASS: tests only, after a clean merge from %s on %s", c.Integration, short(a.Passed))
+		desc := fmt.Sprintf(testsPassed+" only, after a clean merge from %s on %s", c.Integration, short(a.Passed))
 		if a.Fixed {
-			desc = fmt.Sprintf("PASS: tests only, labelled %s on %s", fixedLabel, short(a.Passed))
+			desc = fmt.Sprintf(testsPassed+" only, labelled %s on %s", fixedLabel, short(a.Passed))
+		}
+		if a.first() {
+			desc = testsPassed + " passed too, after the review"
 		}
 		return []Action{
 			Log{fmt.Sprintf("#%d catch-up end %s %ds tests pass", pr.N, short(pr.SHA), r.Seconds)},
 			Try{
 				Do:   SetStatus{pr.SHA, "success", desc},
-				Then: []Action{Land{pr, true}},
+				Then: []Action{Land{pr, true, true}},
 			},
 		}
 	}
 	why := fmt.Sprintf("This PR passed review at `%s`. Since then only `%s` was merged in, without conflicts, so the gate ran `%s` on the combined code instead of a new review.", short(a.Passed), c.Integration, c.Check)
 	if a.Fixed {
 		why = fmt.Sprintf("This PR was labelled `%s` at `%s`, so the gate ran `%s` on it, combined with `%s`.", fixedLabel, short(a.Passed), c.Check, c.Integration)
+	}
+	if a.first() {
+		why = fmt.Sprintf("This PR passed review, so the gate ran `%s` on it before merging.", c.Check)
 	}
 	if c.OneReview {
 		why += fmt.Sprintf(" Fix it, push, and then add the label `%s` to run the tests again.", fixedLabel)

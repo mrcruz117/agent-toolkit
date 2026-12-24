@@ -202,7 +202,7 @@ func afterReview(c Config, pr PR, round int, r ReviewResult) []Action {
 	}
 	switch verdict {
 	case "VERDICT: PASS":
-		return append(out, Try{Do: SetStatus{pr.SHA, "success", "PASS"}, Then: []Action{Land{pr, true}}})
+		return append(out, Try{Do: SetStatus{pr.SHA, "success", "PASS"}, Then: []Action{Land{pr, true, false}}})
 	case "VERDICT: FAIL":
 		out = append(out, SetStatus{pr.SHA, "failure", "FAIL"})
 		if round < c.MaxRounds {
