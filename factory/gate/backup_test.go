@@ -50,8 +50,9 @@ func TestBackupReview(t *testing.T) {
 		name, limits, agy, branch, want string
 	}{
 		{"codex has room", `{"primary":{"usedPercent":99}}`, "exit 1", "claude/x", "**Codex review** (round 1, [session](https://chatgpt.com/local/th), commit `X`)\n\nVERDICT: PASS"},
-		{"codex is out", `{"primary":{"usedPercent":100}}`, `[ -f pr.txt ] && git rev-parse -q --verify origin/dev >/dev/null && echo '{"conversation_id":"g1","status":"SUCCESS","response":"Bad [x.sh](file:///Users/me/x.sh#L3).\nVERDICT: FAIL\n"}'`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nBad x.sh.\nVERDICT: FAIL"},
-		{"the gate runs the tests", `{"primary":{"usedPercent":100}}`, `case "$*" in *"It failed. The end of its output:"*boom*) v=FAIL ;; *) v=PASS ;; esac; case "$*" in *skip-permissions*) v=OPEN ;; *proceed-in-sandbox*) ;; *) v=OPEN ;; esac; echo "{\"status\":\"SUCCESS\",\"response\":\"VERDICT: $v\"}"`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nVERDICT: FAIL"},
+		{"codex is out", `{"primary":{"usedPercent":100}}`, `[ ! -e pr.txt ] && cd repo && [ -f pr.txt ] && git rev-parse -q --verify origin/dev >/dev/null && echo '{"conversation_id":"g1","status":"SUCCESS","response":"Bad [x.sh](file:///Users/me/x.sh#L3).\nVERDICT: FAIL\n"}'`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nBad x.sh.\nVERDICT: FAIL"},
+		{"the gate runs the tests", `{"primary":{"usedPercent":100}}`, `case "$*" in *"It failed. The end of its output:"*boom*) v=FAIL ;; *) v=PASS ;; esac; case "$*" in *skip-permissions*) v=OPEN ;; *'"agentMode":""'*proceed-in-sandbox*) ;; *) v=OPEN ;; esac; echo "{\"status\":\"SUCCESS\",\"response\":\"VERDICT: $v\"}"`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nVERDICT: FAIL"},
+		{"the tests hang", `{"primary":{"usedPercent":100}}`, `echo '{"status":"SUCCESS","response":"VERDICT: FAIL"}'`, "claude/x", "**Gemini review** (round 1, commit `X`)\n\nGemini ended without an answer."},
 		{"gemini breaks", `{"primary":{"usedPercent":100}}`, "exit 1", "claude/x", "**Gemini review** (round 1, commit `X`)\n\nGemini ended without an answer."},
 		{"gemini hangs", `{"primary":{"usedPercent":100}}`, "sleep 30 & sleep 30", "claude/x", "**Gemini review** (round 1, commit `X`)\n\nGemini ended without an answer."},
 		{"gemini wrote it", `{"primary":{"usedPercent":100}}`, "exit 1", "gemini/x", ""},
@@ -78,6 +79,10 @@ echo '{"type":"item.completed","item":{"phase":"final_answer","text":"VERDICT: P
 			c.Reviewer, c.Backup, c.Codex, c.Agy, c.ReviewTimeout = "codex", "gemini", codex, agy, 3*time.Second
 			if tc.name == "the gate runs the tests" {
 				c.Check = "echo boom; exit 1"
+			}
+			if tc.name == "the tests hang" {
+				defer func(d time.Duration) { catchUpLimit = d }(catchUpLimit)
+				catchUpLimit, c.Check = time.Second, "sleep 60"
 			}
 			c.Name = strings.ReplaceAll(tc.name, " ", "-")
 			r.w.origin = origin

@@ -141,7 +141,7 @@ func reviewPrompt(c Config, by, sha, skill string, tickets, specs []string, prio
 	tbody, sbody := strings.Join(tickets, "\n\n---\n"), orNone(strings.Join(specs, "\n\n---\n"))
 	where := fmt.Sprintf("Go to the %s git checkout in your workspace (cd into the directory that contains .git). Run: git fetch origin +%s:refs/remotes/origin/%s %s && git checkout --detach %s. Stop and report any failure.", c.Name, c.Integration, c.Integration, sha, sha)
 	if by == "Gemini" {
-		where = fmt.Sprintf("Your working directory is a clean %s git checkout at %s. Stay inside it and don't fetch. Run everything without opening a window. This is a Mac: a check that needs Linux and fails the same way on the base is not a finding, but name it.", c.Name, sha)
+		where = fmt.Sprintf("The folder ./repo is a clean %s git checkout at %s. cd into it and don't fetch. Your sandbox has no network and can't reach files outside your working directory; never ask to run a command outside it. Run everything without opening a window. This is a Mac: a check that needs Linux and fails the same way on the base is not a finding, but name it.", c.Name, sha)
 	}
 	return paragraphs(
 		where,
