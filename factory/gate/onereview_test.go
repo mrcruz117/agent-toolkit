@@ -54,6 +54,15 @@ func (l *lab) mergeDev(min int, by string) {
 	l.pushed(min, by)
 }
 
+func (l *lab) conflict(min int) {
+	l.commit("dev", "pr.txt", "theirs\n")
+	l.git("checkout", "-q", "pr")
+	exec.Command("git", "-C", l.dir, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "dev").Run()
+	os.WriteFile(filepath.Join(l.dir, "pr.txt"), []byte("both\n"), 0o644)
+	l.git("commit", "-q", "-a", "-m", "solved by hand")
+	l.pushed(min, "own")
+}
+
 func (l *lab) fix(min int) {
 	l.commit("pr", "pr.txt", fmt.Sprintf("fix %d\n", min))
 	l.pushed(min, "own")
@@ -169,6 +178,28 @@ func TestOneReview(t *testing.T) {
 		{name: "many failed rounds, no label", do: func(l *lab) { failed(l); failed(l); failed(l); failed(l) }, not: "parked"},
 		{name: "passed, clean merge", do: func(l *lab) { l.verdict(10, "success", "PASS", pass); l.mergeDev(20, "[bot]") }, merged: true, want: "tests pass", not: "REVIEW"},
 		{name: "passed, then changed", do: func(l *lab) { l.verdict(10, "success", "PASS", pass); l.fix(20) }, want: "waits for the label", not: "REVIEW"},
+		{name: "passed, conflict solved by hand", do: func(l *lab) { l.verdict(10, "success", "PASS", pass); l.conflict(20) }, want: "waits for the label", not: "REVIEW"},
+		{name: "passed, conflict solved by hand, then label", do: func(l *lab) { l.verdict(10, "success", "PASS", pass); l.conflict(20); l.label(30) }, merged: true, want: "labelled fixed at", not: "waits"},
+		{name: "the same, already waiting for the label", do: func(l *lab) {
+			l.verdict(10, "success", "PASS", pass)
+			l.conflict(20)
+			l.setStatus(l.head, "error", needsFixed)
+			l.label(30)
+		}, merged: true, want: "labelled fixed at", not: "waits"},
+		{name: "the same, then the gate merged dev", do: func(l *lab) {
+			l.verdict(10, "success", "PASS", pass)
+			l.conflict(20)
+			l.label(30)
+			l.commit("dev", "dev.txt", "dev3\n")
+			l.mergeDev(40, "[bot]")
+		}, merged: true, want: "labelled fixed at", not: "waits"},
+		{name: "waiting, label older than the push", do: func(l *lab) {
+			l.verdict(10, "success", "PASS", pass)
+			l.label(15)
+			l.conflict(20)
+			l.setStatus(l.head, "error", needsFixed)
+		}, want: "pushed after", not: "catch-up"},
+		{name: "passed, clean merge, old label", do: func(l *lab) { l.verdict(10, "success", "PASS", pass); l.label(5); l.mergeDev(20, "[bot]") }, merged: true, want: "passed at", not: "removed"},
 		{name: "switched off again", off: true, do: func(l *lab) { failed(l); l.fix(20); l.label(30); l.setStatus(l.head, "error", needsFixed) }, want: "REVIEW", not: "catch-up"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

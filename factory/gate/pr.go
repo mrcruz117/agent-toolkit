@@ -161,14 +161,20 @@ func reviewPath(c Config, pr PR, st Status, f PRFacts) []Action {
 		if !ok {
 			return nil
 		}
-		if reviewed != "" && (st.Desc == "Re-review requested" || f.PassedBefore() == "") {
-			if !pr.fixed() {
+		if reviewed != "" {
+			passed := st.Desc != "Re-review requested" && st.Desc != needsFixed && f.PassedBefore() != ""
+			if !passed && !pr.fixed() {
 				return needFix(c, pr, st)
 			}
-			if fixed, ok = f.Fixed(); !ok {
-				return nil
+			if pr.fixed() {
+				fixed, ok = f.Fixed()
 			}
-			if fixed.Cancel != "" {
+			switch {
+			case passed && (!ok || fixed.Cancel != ""):
+				fixed = Fixed{}
+			case !ok:
+				return nil
+			case fixed.Cancel != "":
 				return cancelFixed(c, pr, st, fixed.Cancel)
 			}
 		}
