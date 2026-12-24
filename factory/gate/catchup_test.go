@@ -208,3 +208,56 @@ func TestFetchCopy(t *testing.T) {
 		t.Errorf("after a stopped download: %v", err)
 	}
 }
+
+func TestFetchTidiesBeforeTheClone(t *testing.T) {
+	l := &lab{t: t, dir: t.TempDir(), statuses: map[string][]map[string]any{}}
+	l.git("init", "-q", "-b", "dev")
+	l.git("commit", "-q", "--allow-empty", "-m", "start")
+	c := cfg
+	c.Dir = t.TempDir()
+	os.MkdirAll(filepath.Join(c.Dir, "catchup"), 0o755)
+	trace := filepath.Join(c.Dir, "trace")
+	if err := fetchCopy(c, l.dir, filepath.Join(c.Dir, "repo"), l.git("rev-parse", "dev"), append(cleanEnv(), "GIT_TRACE="+trace)); err != nil {
+		t.Fatal(err)
+	}
+	out := readTrim(trace)
+	if !strings.Contains(out, "maintenance run --auto") || !strings.Contains(out, "--no-detach") || strings.Contains(out, " --detach") {
+		t.Errorf("git tidies the copy in the background:\n%s", out)
+	}
+}
+
+func TestBrokenCloneIsNotAConflict(t *testing.T) {
+	l := &lab{t: t, dir: t.TempDir(), statuses: map[string][]map[string]any{}}
+	l.git("init", "-q", "-b", "dev")
+	l.git("commit", "-q", "--allow-empty", "-m", "start")
+	l.commit("dev", "a.txt", "1")
+	l.git("checkout", "-q", "-b", "pr")
+	l.commit("pr", "b.txt", "1")
+	passed := l.git("rev-parse", "pr")
+	l.commit("dev", "a.txt", "2")
+	l.git("checkout", "-q", "pr")
+	l.git("merge", "-q", "--no-edit", "dev")
+	sha := l.git("rev-parse", "pr")
+	git := func(args ...string) (string, error) {
+		out, err := exec.Command("git", append([]string{"-C", l.dir}, args...)...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	if why, err := onlyCleanMerges(git, sha, passed, "dev"); why != "" || err != nil {
+		t.Fatalf("clean merge: %q %v", why, err)
+	}
+	tree := l.git("rev-parse", "dev^{tree}")
+	if err := os.Remove(filepath.Join(l.dir, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if why, err := onlyCleanMerges(git, sha, passed, "dev"); why != "" || err == nil {
+		t.Errorf("missing object: %q %v", why, err)
+	}
+	a := CatchUp{PR: PR{N: 1, SHA: sha}, Fixed: true}
+	one := cfg
+	one.OneReview = true
+	for _, act := range afterCatchUp(one, a, CatchUpResult{Review: "git merge-tree"}) {
+		if _, ok := act.(Try); ok {
+			t.Error("fixed was removed")
+		}
+	}
+}

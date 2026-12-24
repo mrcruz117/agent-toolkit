@@ -111,7 +111,11 @@ func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
 		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), err
 	}
-	if why := onlyCleanMerges(git, a.PR.SHA, a.Passed, "origin/"+c.Integration); why != "" {
+	why, err := onlyCleanMerges(git, a.PR.SHA, a.Passed, "origin/"+c.Integration)
+	if err != nil {
+		return CatchUpResult{Review: err.Error()}
+	}
+	if why != "" {
 		return CatchUpResult{Review: why, Dirty: true}
 	}
 	if _, err := git("checkout", "-q", "--detach", a.PR.SHA); err != nil {
@@ -151,35 +155,48 @@ func fetchCopy(c Config, origin, repo, sha string, env []string) error {
 			return err
 		}
 	}
-	if err := run("--git-dir="+copyDir, "fetch", "-q", "--no-tags", origin, "+refs/heads/"+c.Integration+":refs/heads/"+c.Integration, "+"+sha+":refs/heads/gate-pr"); err != nil {
+	if err := run("--git-dir="+copyDir, "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false", "fetch", "-q", "--no-tags", origin, "+refs/heads/"+c.Integration+":refs/heads/"+c.Integration, "+"+sha+":refs/heads/gate-pr"); err != nil {
 		return err
 	}
 	return run("clone", "-q", "--no-checkout", "--no-hardlinks", copyDir, repo)
 }
 
-func onlyCleanMerges(git func(...string) (string, error), sha, passed, integration string) string {
+func onlyCleanMerges(git func(...string) (string, error), sha, passed, integration string) (string, error) {
+	broken := func(what string, err error) (string, error) {
+		return "", fmt.Errorf("git %s on %s: %w", what, short(sha), err)
+	}
+	no := func(err error) bool {
+		var exit *exec.ExitError
+		return errors.As(err, &exit) && exit.ExitCode() == 1
+	}
 	for sha != passed {
 		line, err := git("rev-list", "--parents", "-n", "1", sha)
 		f := strings.Fields(line)
 		if err != nil {
-			return short(sha) + " is not in the clone"
+			return broken("rev-list", err)
 		}
 		if len(f) != 3 {
-			return short(sha) + " is not a merge"
+			return short(sha) + " is not a merge", nil
 		}
-		if _, err := git("merge-base", "--is-ancestor", f[2], integration); err != nil {
-			return fmt.Sprintf("%s merges %s, which is not on %s", short(sha), short(f[2]), integration)
+		if _, err := git("merge-base", "--is-ancestor", f[2], integration); no(err) {
+			return fmt.Sprintf("%s merges %s, which is not on %s", short(sha), short(f[2]), integration), nil
+		} else if err != nil {
+			return broken("merge-base", err)
 		}
 		want, err := git("merge-tree", "--write-tree", f[1], f[2])
-		if err != nil {
-			return short(sha) + " had conflicts"
+		if no(err) {
+			return short(sha) + " had conflicts", nil
+		} else if err != nil {
+			return broken("merge-tree", err)
 		}
-		if got, err := git("rev-parse", sha+"^{tree}"); err != nil || got != want {
-			return short(sha) + " differs from the merge git makes"
+		if got, err := git("rev-parse", sha+"^{tree}"); err != nil {
+			return broken("rev-parse", err)
+		} else if got != want {
+			return short(sha) + " differs from the merge git makes", nil
 		}
 		sha = f[1]
 	}
-	return ""
+	return "", nil
 }
 
 func runCheck(c Config, repo string, env []string, logPath string) CatchUpResult {
