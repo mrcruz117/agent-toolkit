@@ -158,9 +158,53 @@ func TestCatchUp(t *testing.T) {
 			if tc.want != "REVIEW" && r.w.c.bumped(8) {
 				t.Error("stamp left")
 			}
-			if left, _ := filepath.Glob(filepath.Join(r.w.c.Dir, "catchup", "*")); len(left) > 0 {
+			if left, _ := filepath.Glob(filepath.Join(r.w.c.Dir, "catchup", "*-pr*")); len(left) > 0 {
 				t.Errorf("left behind: %v", left)
 			}
 		})
+	}
+}
+
+func TestFetchCopy(t *testing.T) {
+	l := &lab{t: t, dir: t.TempDir(), statuses: map[string][]map[string]any{}}
+	l.git("init", "-q", "-b", "dev")
+	l.git("commit", "-q", "--allow-empty", "-m", "start")
+	l.git("checkout", "-q", "-b", "pr")
+	c := cfg
+	c.Dir = t.TempDir()
+	copyDir := filepath.Join(c.Dir, "catchup", "lab.git")
+	os.MkdirAll(filepath.Dir(copyDir), 0o755)
+	get := func(i int) error {
+		l.commit("pr", "pr.txt", fmt.Sprint(i))
+		repo := filepath.Join(c.Dir, fmt.Sprint(i))
+		if err := fetchCopy(c, l.dir, repo, l.git("rev-parse", "pr"), cleanEnv()); err != nil {
+			return err
+		}
+		out, err := exec.Command("git", "-C", repo, "show", l.git("rev-parse", "pr")+":pr.txt").CombinedOutput()
+		if err != nil || string(out) != fmt.Sprint(i) {
+			t.Fatalf("%d: %s %v", i, out, err)
+		}
+		return nil
+	}
+	if err := get(1); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := os.Stat(filepath.Join(copyDir, "HEAD"))
+	l.git("commit", "-q", "--amend", "-m", "rewritten")
+	if err := get(2); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.Stat(filepath.Join(copyDir, "HEAD")); !os.SameFile(head, again) {
+		t.Error("the copy was made again")
+	}
+	old := fetchLimit
+	fetchLimit = time.Millisecond
+	defer func() { fetchLimit = old }()
+	if err := get(3); err == nil || !strings.Contains(err.Error(), "did not finish in 1ms") {
+		t.Errorf("no limit: %v", err)
+	}
+	fetchLimit = old
+	if err := get(4); err != nil {
+		t.Errorf("after a stopped download: %v", err)
 	}
 }

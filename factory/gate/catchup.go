@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -14,7 +15,11 @@ import (
 	"time"
 )
 
-var catchUpLimit = 15 * time.Minute
+var (
+	catchUpLimit = 15 * time.Minute
+	fetchLimit   = 5 * time.Minute
+	firstLimit   = 20 * time.Minute
+)
 
 type CatchUp struct {
 	PR     PR
@@ -95,12 +100,10 @@ func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
 	if origin == "" {
 		origin = "https://github.com/" + c.Repo + ".git"
 	}
-	clone := exec.Command("git", "clone", "-q", "--no-checkout", origin, repo)
-	clone.Env = append(slices.Clone(env), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1",
+	if err := fetchCopy(c, origin, repo, a.PR.SHA, append(slices.Clone(env), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
-		"GIT_CONFIG_VALUE_0=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)))
-	if out, err := clone.CombinedOutput(); err != nil {
-		return CatchUpResult{Review: "clone: " + lastLine(string(out), err)}
+		"GIT_CONFIG_VALUE_0=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)))); err != nil {
+		return CatchUpResult{Review: err.Error()}
 	}
 	git := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
@@ -115,6 +118,43 @@ func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
 		return CatchUpResult{Review: "checkout: " + err.Error()}
 	}
 	return runCheck(c, repo, env, c.runs(fmt.Sprintf("%s-pr%d-%s.tests", c.Name, a.PR.N, short(a.PR.SHA))))
+}
+
+func fetchCopy(c Config, origin, repo, sha string, env []string) error {
+	copyDir := filepath.Join(c.Dir, "catchup", c.Name+".git")
+	limit := fetchLimit
+	if exec.Command("git", "--git-dir="+copyDir, "rev-parse", "-q", "--verify", "refs/heads/"+c.Integration).Run() != nil {
+		limit = firstLimit
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	run := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env, cmd.WaitDelay = env, 10*time.Second
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		out, err := cmd.CombinedOutput()
+		if ctx.Err() != nil {
+			return fmt.Errorf("the download did not finish in %s", limit)
+		}
+		if err != nil {
+			return fmt.Errorf("the download failed: %s", lastLine(string(out), err))
+		}
+		return nil
+	}
+	old, _ := filepath.Glob(filepath.Join(copyDir, "objects", "pack", "tmp_*"))
+	for _, f := range old {
+		os.Remove(f)
+	}
+	if _, err := os.Stat(filepath.Join(copyDir, "HEAD")); err != nil {
+		if err := run("init", "-q", "--bare", copyDir); err != nil {
+			return err
+		}
+	}
+	if err := run("--git-dir="+copyDir, "fetch", "-q", "--no-tags", origin, "+refs/heads/"+c.Integration+":refs/heads/"+c.Integration, "+"+sha+":refs/heads/gate-pr"); err != nil {
+		return err
+	}
+	return run("clone", "-q", "--no-checkout", "--no-hardlinks", copyDir, repo)
 }
 
 func onlyCleanMerges(git func(...string) (string, error), sha, passed, integration string) string {
