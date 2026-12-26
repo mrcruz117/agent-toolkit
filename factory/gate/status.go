@@ -30,7 +30,7 @@ type prLine struct {
 func renderStatus(out io.Writer, c Config, now time.Time, held bool, builds []BuildRecord, retries map[string]BuildRecord, prs []prLine) {
 	fmt.Fprintf(out, "%s (%s)\n", c.Name, c.Repo)
 	if held {
-		fmt.Fprintln(out, "Gemini cloud time used up; Gemini work waits")
+		fmt.Fprintln(out, "Gemini's cloud is paused; Gemini work waits")
 	}
 	fmt.Fprintln(out, "\nBuilds without a PR yet:")
 	if len(builds) == 0 {

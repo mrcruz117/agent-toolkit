@@ -80,8 +80,12 @@ func pickupTask(c Config, t Candidate) string {
 
 func decideBuildFailed(a BuildFailed, heldNow bool, lastErr string) []Action {
 	if a.Builder == "gemini" && heldNow {
+		back := Try{Do: LinearMove{a.Ticket, a.Ready}, Else: []Action{Log{a.Ticket + ": cannot move back to ready"}}}
+		if strings.Contains(lastErr, tooManyRunning) {
+			return []Action{back}
+		}
 		return []Action{
-			Try{Do: LinearMove{a.Ticket, a.Ready}, Else: []Action{Log{a.Ticket + ": cannot move back to ready"}}},
+			back,
 			comment(a.Ticket, "Gemini's daily cloud machine time is used up. This stays in the queue; the gate starts it after the reset at midnight Pacific."),
 		}
 	}
