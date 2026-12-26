@@ -182,9 +182,12 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 	c := v.w.c
 	start := time.Now()
 	limit := c.ReviewTimeout
-	cut, _ := readStamped(c.cutFile(a.PR.N))
+	cut := readCut(c.cutFile(a.PR.N))
 	if cut.N > 0 {
 		limit = c.ReviewRetry
+	}
+	if res, found, ok := v.lateReview(a, cut, refresh); !ok || found {
+		return res, ok
 	}
 	r.run([]Action{
 		SetStatus{a.PR.SHA, "pending", "Codex is reviewing"},
@@ -192,7 +195,7 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 	})
 	prompt := v.reviewPrompt(a)
 	v.w.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	ctx, cancel := context.WithTimeout(context.Background(), limit-time.Since(start))
 	cmd := exec.CommandContext(ctx, c.Codex, "exec", "--skip-git-repo-check", "--cloud", "--env", c.CodexEnv, "--json", "-")
 	cmd.Env, cmd.Stdin, cmd.WaitDelay = childEnv(c), strings.NewReader(prompt), 10*time.Second
 	out, _ := cmd.Output()
@@ -209,27 +212,68 @@ func (v Vendors) runReview(r *Runner, a Review, refresh func() bool) (ReviewResu
 	if !refresh() {
 		return ReviewResult{}, false
 	}
-	return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash(), Cuts: cut.N, CutOff: cutOff}, true
+	return ReviewResult{Thread: thread, Answer: answer, Seconds: int64(time.Since(start) / time.Second), Skill: v.skillHash(), Cuts: cut.N, CutOff: cutOff, Started: start.Unix()}, true
+}
+
+type Cut struct {
+	SHA, Thread string
+	N           int
+	Started     int64
+}
+
+func readCut(path string) Cut {
+	b, _ := os.ReadFile(path)
+	var cut Cut
+	fmt.Sscan(string(b), &cut.SHA, &cut.N, &cut.Thread, &cut.Started)
+	return cut
+}
+
+var lateLookup = 3 * time.Minute
+
+func (v Vendors) lateReview(a Review, cut Cut, refresh func() bool) (res ReviewResult, found, ok bool) {
+	c := v.w.c
+	if cut.Thread == "" || cut.SHA != a.PR.SHA && (!c.CatchUp && !c.OneReview || !(&livePR{w: v.w, pr: a.PR}).onlyMergedSince(cut.SHA)) {
+		return res, false, true
+	}
+	v.w.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), lateLookup)
+	answer, running := v.resume(ctx, cut.Thread)
+	running = running || ctx.Err() != nil
+	cancel()
+	v.w.mu.Lock()
+	if !refresh() {
+		return res, false, false
+	}
+	age := v.w.now().Unix() - cut.Started
+	res = ReviewResult{Thread: cut.Thread, Answer: answer, Seconds: age, Skill: v.skillHash(), Cuts: cut.N, SHA: cut.SHA, Started: cut.Started}
+	switch strings.TrimSpace(verdictOf(answer)) {
+	case "VERDICT: PASS", "VERDICT: FAIL":
+		return res, true, true
+	}
+	res.Running = running && age < int64(time.Hour/time.Second)
+	return res, res.Running, true
+}
+
+func (v Vendors) resume(ctx context.Context, thread string) (answer string, running bool) {
+	c := v.w.c
+	cmd := exec.CommandContext(ctx, c.Codex, "exec", "resume", "--skip-git-repo-check", "--cloud", "--json", thread, "-")
+	cmd.Env, cmd.WaitDelay = childEnv(c), 10*time.Second
+	cmd.Stdin = strings.NewReader("The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands.\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, _ := cmd.Output()
+	os.WriteFile(c.runs(c.Name+"-recover.err"), stderr.Bytes(), 0o644)
+	_, answer = codexEvents(out)
+	return answer, bytes.Contains(stderr.Bytes(), []byte("already has an active turn"))
 }
 
 func (v Vendors) recover(thread string, start time.Time, limit time.Duration) string {
-	c := v.w.c
-	errPath := c.runs(c.Name + "-recover.err")
 	for time.Since(start) < limit {
 		ctx, cancel := context.WithTimeout(context.Background(), limit-time.Since(start))
-		cmd := exec.CommandContext(ctx, c.Codex, "exec", "resume", "--skip-git-repo-check", "--cloud", "--json", thread, "-")
-		cmd.Env, cmd.WaitDelay = childEnv(c), 10*time.Second
-		cmd.Stdin = strings.NewReader("The stream to this conversation dropped. Once your review is complete, output its final answer again, verbatim and complete, with nothing added. Run no commands.\n")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, _ := cmd.Output()
+		answer, running := v.resume(ctx, thread)
 		cancel()
-		os.WriteFile(errPath, stderr.Bytes(), 0o644)
-		if _, a := codexEvents(out); a != "" {
-			return a
-		}
-		if !bytes.Contains(stderr.Bytes(), []byte("already has an active turn")) {
-			return ""
+		if answer != "" || !running {
+			return answer
 		}
 		time.Sleep(30 * time.Second)
 	}

@@ -82,6 +82,7 @@ func decidePR(c Config, now time.Time, pr PR, f PRFacts) []Action {
 		return []Action{Try{
 			Do: RemoveLabel{pr.N, "rereview"},
 			Then: append([]Action{
+				RemoveFile{c.cutFile(pr.N)},
 				SetStatus{pr.SHA, "error", "Re-review requested"},
 				Log{fmt.Sprintf("#%d re-review requested", pr.N)},
 			}, decideBase(c, now, pr, f)...),

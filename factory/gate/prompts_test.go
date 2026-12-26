@@ -111,14 +111,14 @@ func TestAfterReview(t *testing.T) {
 	head := "post-review #7 **Codex review** (round 1, [session](https://chatgpt.com/local/th1), commit `abcdef0`)\n\n"
 	meta := "log #7 review meta abcdef0 thread=th1 skill=1234567"
 	r.Answer = "Looks good.\n\nVERDICT: PASS\n  "
-	check(t, "pass", afterReview(cfg, feat, 1, r), head+r.Answer, "log #7 review end abcdef0 42s VERDICT: PASS", meta,
+	check(t, "pass", afterReview(cfg, Review{feat, "TES-1", 1}, r), head+r.Answer, "log #7 review end abcdef0 42s VERDICT: PASS", meta,
 		"status abcdef0 success PASS ? [land #7 ask] : []")
 	r.Answer = "Bad.\nVERDICT: FAIL"
-	check(t, "fail", afterReview(cfg, feat, 1, r), head+r.Answer, "log #7 review end abcdef0 42s VERDICT: FAIL", meta,
+	check(t, "fail", afterReview(cfg, Review{feat, "TES-1", 1}, r), head+r.Answer, "log #7 review end abcdef0 42s VERDICT: FAIL", meta,
 		"status abcdef0 failure FAIL", "redispatch #7 It failed review round 1. Fix each finding, or dismiss it with proof in a PR comment. The review:")
-	check(t, "last round fail", afterReview(cfg, feat, 3, r)[3:], "status abcdef0 failure FAIL")
+	check(t, "last round fail", afterReview(cfg, Review{feat, "TES-1", 3}, r)[3:], "status abcdef0 failure FAIL")
 	r.Answer = ""
-	check(t, "no answer", afterReview(cfg, feat, 1, r), head+noAnswer, "log #7 review end abcdef0 42s Codex ended without an answer.", meta,
+	check(t, "no answer", afterReview(cfg, Review{feat, "TES-1", 1}, r), head+noAnswer, "log #7 review end abcdef0 42s Codex ended without an answer.", meta,
 		"status abcdef0 error No verdict on the last line")
 }
 
