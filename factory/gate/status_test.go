@@ -19,7 +19,7 @@ func TestRenderStatus(t *testing.T) {
 			{PR{N: 9, Base: "main", Head: "dev"}, false, Status{}, false},
 		})
 	want := `lab (o/lab)
-Gemini cloud time used up; Gemini work waits
+Gemini's cloud is paused; Gemini work waits
 
 Builds without a PR yet:
   TES-1     started 1h05m ago, run run1; started again 5m ago, run run2

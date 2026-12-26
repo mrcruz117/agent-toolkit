@@ -34,6 +34,19 @@ func cleanEnv() []string {
 		"TERM=xterm-256color", "LANG=en_US.UTF-8"}
 }
 
+const tooManyRunning = "running environments"
+const crowdedPause = 20 * time.Minute
+
+func geminiHold(now time.Time, refusal []byte) (until int64, why string) {
+	if !bytes.Contains(refusal, []byte("resource_exhausted")) {
+		return 0, ""
+	}
+	if bytes.Contains(refusal, []byte(tooManyRunning)) {
+		return now.Add(crowdedPause).Unix(), "too many cloud machines running"
+	}
+	return holdUntil(now), "daily cloud time used up"
+}
+
 func holdUntil(now time.Time) int64 {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
@@ -61,10 +74,10 @@ func (v Vendors) dispatch(r *Runner, d Dispatch) (string, bool) {
 			id = v.script(f, false, "agy-remote.sh", c.Repo, f+".prompt", f+".log")
 		}
 		if id == "" {
-			if b, _ := os.ReadFile(f + ".err"); bytes.Contains(b, []byte("resource_exhausted")) {
-				until := holdUntil(time.Now())
+			b, _ := os.ReadFile(f + ".err")
+			if until, why := geminiHold(time.Now(), b); until > 0 {
 				writeFile(filepath.Join(c.Dir, "gemini-held-until"), fmt.Sprintf("%d\n", until))
-				r.log("gemini: daily cloud time used up; holding Gemini work until " + time.Unix(until, 0).Format("15:04 MST"))
+				r.log("gemini: " + why + "; holding Gemini work until " + time.Unix(until, 0).Format("15:04 MST"))
 			}
 		}
 		if id == "" && v.w.cloudHeld() && v.w.localFree() {
