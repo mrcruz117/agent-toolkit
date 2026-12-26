@@ -78,6 +78,10 @@ func TestReviewCutOff(t *testing.T) {
 	if s, _ := readStamped(r.w.c.cutFile(7)); s.N != 1 || strings.Contains(strings.Join(logs, "\n"), "parked") {
 		t.Fatalf("first cut-off: %+v\n%s", s, strings.Join(logs, "\n"))
 	}
+	if cut := readCut(r.w.c.cutFile(7)); cut.Thread != "th" || time.Since(time.Unix(cut.Started, 0)) > time.Minute {
+		t.Errorf("the cut review's conversation is not kept: %+v", cut)
+	}
+	writeFile(r.w.c.cutFile(7), sha+" 1\n")
 	start := time.Now()
 	r.run([]Action{Review{feat, "TES-1", 1}})
 	if d := time.Since(start); d < 2*time.Second {
@@ -86,7 +90,7 @@ func TestReviewCutOff(t *testing.T) {
 	if _, ok := readStamped(r.w.c.cutFile(7)); ok || logs[len(logs)-1] != "#7 parked: review cut off twice" {
 		t.Errorf("second cut-off:\n%s", strings.Join(logs, "\n"))
 	}
-	got := keys(afterReview(r.w.c, feat, 1, ReviewResult{Answer: "VERDICT: FAIL", Cuts: 1})...)
+	got := keys(afterReview(r.w.c, Review{feat, "TES-1", 1}, ReviewResult{Answer: "VERDICT: FAIL", Cuts: 1})...)
 	if !strings.Contains(got, "rm "+r.w.c.cutFile(7)) {
 		t.Errorf("a verdict did not clear the count: %s", got)
 	}

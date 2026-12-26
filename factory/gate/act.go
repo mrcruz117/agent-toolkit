@@ -315,6 +315,9 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 			return false, false
 		}
 		r.mustReview = false
+		if res.Running {
+			return true, !r.run(afterReview(c, a, res))
+		}
 		v := verdictOf(res.Answer)
 		bad := v != "VERDICT: PASS" && v != "VERDICT: FAIL"
 		detail := fmt.Sprintf("#%d round %d, thread %s: %q", a.PR.N, a.Round, orNone(res.Thread), v)
@@ -323,7 +326,7 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 		}
 		r.w.alerts.outcome("review", bad, detail)
 		os.Remove(c.bumpedFile(a.PR.N))
-		return true, !r.run(afterReview(c, a.PR, a.Round, res))
+		return true, !r.run(afterReview(c, a, res))
 	case CatchUp:
 		if r.line && !r.tests {
 			if r.mustReview && c.OneReview {

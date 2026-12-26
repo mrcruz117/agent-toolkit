@@ -67,6 +67,21 @@ func (p *livePR) PassedBefore() string {
 	return ""
 }
 
+func (p *livePR) onlyMergedSince(reviewed string) bool {
+	sha := p.pr.SHA
+	for range 50 {
+		if sha == reviewed {
+			return true
+		}
+		var cm struct{ Parents []struct{ SHA string } }
+		if p.w.gh.Do("GET", fmt.Sprintf("repos/%s/git/commits/%s", p.w.c.Repo, sha), nil, &cm) != nil || len(cm.Parents) != 2 {
+			return false
+		}
+		sha = cm.Parents[0].SHA
+	}
+	return false
+}
+
 func (p *livePR) verdict() (passed, ok bool) {
 	if p.loadStatuses() != nil {
 		return false, false

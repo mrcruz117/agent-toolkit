@@ -151,7 +151,7 @@ func TestFeature(t *testing.T) {
 			"log #7 parked after 3"}},
 		{"rounds fail", feat, with(ready(), func(f *fakePR) { f.roundsErr = true }), []string{rmTries}},
 		{"rereview label", PR{N: 7, SHA: sha, Base: "dev", Head: "x", Labels: []string{"rereview"}}, with(ready(), func(f *fakePR) { f.status = st("success", "PASS", 0) }), []string{
-			"label #7 -rereview ? [status abcdef0 error Re-review requested; log #7 re-review requested; log #7 retry after error; rm /d/factory-lab.update-7; review #7 round 1 abcdef0 ticket TES-1] : []"}},
+			"label #7 -rereview ? [rm /d/runs/lab-pr7.cut; status abcdef0 error Re-review requested; log #7 re-review requested; log #7 retry after error; rm /d/factory-lab.update-7; review #7 round 1 abcdef0 ticket TES-1] : []"}},
 		{"other base", PR{N: 7, Base: "feature"}, ready(), nil},
 	} {
 		check(t, tc.name, decidePR(cfg, now, tc.pr, tc.f), tc.want...)

@@ -169,6 +169,9 @@ type ReviewResult struct {
 	Skill   string
 	Cuts    int
 	CutOff  bool
+	SHA     string
+	Started int64
+	Running bool
 }
 
 type PostReview struct {
@@ -178,7 +181,18 @@ type PostReview struct {
 
 func (a PostReview) Key() string { return fmt.Sprintf("post-review #%d %s", a.N, a.Body) }
 
-func afterReview(c Config, pr PR, round int, r ReviewResult) []Action {
+func afterReview(c Config, a Review, r ReviewResult) []Action {
+	pr, round := a.PR, a.Round
+	reviewed, late := pr.SHA, ""
+	if r.SHA != "" {
+		reviewed, late = r.SHA, " (late answer)"
+	}
+	if r.Running {
+		return []Action{
+			Log{fmt.Sprintf("#%d review of %s is still running, thread=%s", pr.N, short(reviewed), r.Thread)},
+			SetStatus{pr.SHA, "error", "The review is still running; looking again"},
+		}
+	}
 	answer := r.Answer
 	if answer == "" {
 		answer = noAnswer
@@ -193,15 +207,18 @@ func afterReview(c Config, pr PR, round int, r ReviewResult) []Action {
 		note = oneReviewNote(c)
 	}
 	out := []Action{
-		PostReview{pr.N, fmt.Sprintf("**Codex review** (round %d, [session](https://chatgpt.com/local/%s), commit `%s`)\n\n%s%s", round, r.Thread, short(pr.SHA), note, answer)},
-		Log{fmt.Sprintf("#%d review end %s %ds %s", pr.N, short(pr.SHA), r.Seconds, shown)},
-		Log{fmt.Sprintf("#%d review meta %s thread=%s skill=%s", pr.N, short(pr.SHA), r.Thread, r.Skill)},
+		PostReview{pr.N, fmt.Sprintf("**Codex review** (round %d, [session](https://chatgpt.com/local/%s), commit `%s`)\n\n%s%s", round, r.Thread, short(reviewed), note, answer)},
+		Log{fmt.Sprintf("#%d review end %s %ds %s%s", pr.N, short(reviewed), r.Seconds, shown, late)},
+		Log{fmt.Sprintf("#%d review meta %s thread=%s skill=%s", pr.N, short(reviewed), r.Thread, r.Skill)},
 	}
 	if r.Cuts > 0 && !r.CutOff && answer != noAnswer {
 		out = append(out, RemoveFile{c.cutFile(pr.N)})
 	}
 	switch verdict {
 	case "VERDICT: PASS":
+		if reviewed != pr.SHA {
+			return append(out, SetStatus{reviewed, "success", "PASS"}, CatchUp{pr, reviewed, a.Ticket, round, false})
+		}
 		return append(out, Try{Do: SetStatus{pr.SHA, "success", "PASS"}, Then: []Action{Land{pr, true, false}}})
 	case "VERDICT: FAIL":
 		out = append(out, SetStatus{pr.SHA, "failure", "FAIL"})
@@ -215,7 +232,7 @@ func afterReview(c Config, pr PR, round int, r ReviewResult) []Action {
 		return out
 	}
 	if r.Cuts == 0 {
-		return append(out, WriteFile{c.cutFile(pr.N), pr.SHA + " 1\n"})
+		return append(out, WriteFile{c.cutFile(pr.N), fmt.Sprintf("%s 1 %s %d\n", pr.SHA, r.Thread, r.Started)})
 	}
 	return append(out,
 		AddLabel{pr.N, "parked"},
