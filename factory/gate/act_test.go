@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -158,6 +159,38 @@ func TestHoldUntil(t *testing.T) {
 	at := time.Date(2026, 12, 20, 23, 0, 0, 0, time.UTC)
 	if got := time.Unix(holdUntil(at), 0).UTC(); !got.Equal(time.Date(2026, 12, 21, 8, 5, 0, 0, time.UTC)) {
 		t.Errorf("got %v", got)
+	}
+}
+
+func TestGeminiHold(t *testing.T) {
+	at := time.Date(2026, 12, 26, 11, 6, 1, 0, time.UTC)
+	for _, c := range []struct {
+		refusal, why string
+		until        int64
+	}{
+		{"Antigravity refused the run: resource_exhausted: Reached the limit of 15 running environments; wait for one to stop or delete a conversation.", "too many cloud machines running", at.Add(20 * time.Minute).Unix()},
+		{"Antigravity refused the run: resource_exhausted: You've used today's allowance of remote agent environment time, so a new environment can't start right now.", "daily cloud time used up", time.Date(2026, 12, 27, 8, 5, 0, 0, time.UTC).Unix()},
+		{"agy exited early", "", 0},
+	} {
+		if until, why := geminiHold(at, []byte(c.refusal)); until != c.until || why != c.why {
+			t.Errorf("%s: got %d %q", c.refusal, until, why)
+		}
+	}
+}
+
+func TestCrowdedCloudPausesBriefly(t *testing.T) {
+	r, _ := testRunner(t, &fakeAPI{reply: func(m, p, b string) (int, string) { return 200, "{}" }})
+	r.w.c.Factory = t.TempDir()
+	os.MkdirAll(filepath.Join(r.w.c.Factory, "gate"), 0o755)
+	stub := "#!/bin/sh\necho 'Antigravity refused the run: resource_exhausted: Reached the limit of 15 running environments; wait for one to stop or delete a conversation.' >&2\nexit 1\n"
+	os.WriteFile(filepath.Join(r.w.c.Factory, "gate", "agy-remote.sh"), []byte(stub), 0o755)
+	if id, ok := r.vendor.dispatch(r, Dispatch{"gemini", "TES-1", "build", "P"}); ok {
+		t.Fatalf("dispatched %q", id)
+	}
+	var until int64
+	fmt.Sscan(readTrim(filepath.Join(r.w.c.Dir, "gemini-held-until")), &until)
+	if left := time.Until(time.Unix(until, 0)); left < 19*time.Minute || left > 20*time.Minute {
+		t.Errorf("paused for %v", left)
 	}
 }
 

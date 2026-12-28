@@ -55,12 +55,17 @@ start_run() {
   GEMINI_MODEL=$MODEL AGY=$AGY "$(dirname "$0")/agy-remote.sh" "$REPO" "${LOG%.log}.prompt" "$LOG"
 }
 # Antigravity caps Gemini's cloud machine time per day. If builds used it up, run right after the reset (midnight Pacific).
+# It also caps how many machines run at once; then try again after 20 minutes.
 LOG=$RUNS/$NAME-$(date +%Y%m%d-%H%M).log
 if ! CONV=$(start_run); then
   grep -q resource_exhausted "$LOG" || exit 1
   rm -f "$RUNS/$NAME.started"
-  until=$(TZ=America/Los_Angeles date -j -f '%Y-%m-%d %H:%M' "$(TZ=America/Los_Angeles date -v+1d +%Y-%m-%d) 00:05" +%s)
-  echo "$NAME upkeep: Gemini's daily cloud time is used up; starting after the reset at $(date -r "$until" '+%H:%M %Z')"
+  if grep -q 'running environments' "$LOG"; then
+    until=$(( $(date +%s) + 1200 )) why="too many of Gemini's cloud machines are running"
+  else
+    until=$(TZ=America/Los_Angeles date -j -f '%Y-%m-%d %H:%M' "$(TZ=America/Los_Angeles date -v+1d +%Y-%m-%d) 00:05" +%s) why="Gemini's daily cloud time is used up"
+  fi
+  echo "$NAME upkeep: $why; starting at $(date -r "$until" '+%H:%M %Z')"
   sleep $(( until - $(date +%s) ))
   LOG=$RUNS/$NAME-$(date +%Y%m%d-%H%M).log
   CONV=$(start_run)

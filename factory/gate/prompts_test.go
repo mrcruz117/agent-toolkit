@@ -138,6 +138,18 @@ func TestTicketRefs(t *testing.T) {
 	}
 }
 
+func TestReviewPromptLeavesTheFullSuiteToTheGate(t *testing.T) {
+	c := Config{Name: "lab", Integration: "dev", Check: "./test.sh"}
+	prompt := func() string { return reviewPrompt(c, "abc", "SKILL", []string{"TES-1 A"}, nil, "", "") }
+	if got := prompt(); strings.Contains(got, "Which tests to run") {
+		t.Errorf("no tests run before a merge here, so the review has to run them: %s", got)
+	}
+	c.CatchUp = true
+	if got := prompt(); !strings.Contains(got, "SKILL\n\n## Which tests to run\n") || !strings.Contains(got, "`./test.sh --only <names>`") || !strings.Contains(got, "Don't run the full suite") {
+		t.Errorf("%s", got)
+	}
+}
+
 func TestReviewPromptManyTickets(t *testing.T) {
 	got := reviewPrompt(Config{Name: "lab", Integration: "dev"}, "abc", "SKILL", []string{"TES-1 A\n\nD1", "TES-2 B\n\nD2"}, []string{"TES-3 S"}, "", "")
 	want := "SKILL\n\n" + manyTickets + "\n\nTES-1 A\n\nD1\n\n---\nTES-2 B\n\nD2\n\nTheir specs:\n\nTES-3 S\n\nEarlier rounds"

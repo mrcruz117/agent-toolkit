@@ -27,6 +27,8 @@ func TestBuildFailed(t *testing.T) {
 	check(t, "held", decideBuildFailed(BuildFailed{"TES-1", "gemini", "r1"}, true, "x"),
 		"linear-move TES-1 r1 ? [] : [log TES-1: cannot move back to ready]",
 		"linear-comment TES-1 Gemini's daily cloud machine time is used up. This stays in the queue; the gate starts it after the reset at midnight Pacific. ? [] : [log TES-1: comment failed]")
+	check(t, "too many running", decideBuildFailed(BuildFailed{"TES-1", "gemini", "r1"}, true, "Antigravity refused the run: resource_exhausted: Reached the limit of 15 running environments; wait for one to stop or delete a conversation."),
+		"linear-move TES-1 r1 ? [] : [log TES-1: cannot move back to ready]")
 	check(t, "error", decideBuildFailed(BuildFailed{"TES-1", "codex", "r1"}, true, "Antigravity refused the run: nope"),
 		"linear-comment TES-1 The gate could not start a codex build: Antigravity refused the run: nope Move this back to the ready state to retry. ? [] : [log TES-1: comment failed]")
 }
