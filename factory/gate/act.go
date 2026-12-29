@@ -28,6 +28,7 @@ type Runner struct {
 	line, tests  bool
 	handOver     bool
 	unlabeled    bool
+	held         bool
 	tested       bool
 	mustReview   bool
 }
@@ -337,6 +338,10 @@ func (r *Runner) do(a Action) (ok, stop bool) {
 			}
 			r.handOver = true
 			return true, !r.run([]Action{Stamp{c.bumpedFile(a.PR.N), a.PR.SHA}})
+		}
+		if r.w.testsHeld(r.log) {
+			r.held = true
+			return true, true
 		}
 		r.tested = true
 		res, ok := r.catchUp(a)

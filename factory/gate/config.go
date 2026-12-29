@@ -40,6 +40,8 @@ type Config struct {
 	TmuxBin          string
 	Check            string
 	CatchUp          bool
+	Keep             []string
+	KeepKey          string
 	OneReview        bool
 }
 
@@ -134,6 +136,11 @@ func loadConfig(dir, factory, name string) (Config, error) {
 		TmuxBin:          str("TMUX_BIN", "/opt/homebrew/bin/tmux"),
 		Check:            env["CHECK"],
 		CatchUp:          env["CATCH_UP"] == "1" && env["CHECK"] != "",
+		Keep:             strings.Fields(env["KEEP"]),
+		KeepKey:          env["KEEP_KEY"],
+	}
+	if len(c.Keep) > 0 && c.KeepKey == "" {
+		return Config{}, fmt.Errorf("%s: KEEP needs KEEP_KEY", name)
 	}
 	if env["ONE_REVIEW"] == "1" {
 		if c.Check == "" {

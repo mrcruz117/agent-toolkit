@@ -10,22 +10,23 @@ import (
 
 func TestRenderStatus(t *testing.T) {
 	var b strings.Builder
-	renderStatus(&b, Config{Name: "lab", Repo: "o/lab"}, now, true,
+	renderStatus(&b, Config{Name: "lab", Repo: "o/lab"}, now, true, Hold{7, now.Add(20 * time.Minute), false},
 		[]BuildRecord{{"TES-1", now.Unix() - 3900, "run1"}},
 		map[string]BuildRecord{"TES-1": {"", now.Unix() - 300, "run2"}},
 		[]prLine{
-			{PR{N: 7, Base: "dev", Head: "gemini/tes-1", Labels: []string{"parked", "x"}}, false, Status{"failure", now.Add(-26 * time.Hour), "FAIL"}, true},
+			{PR{N: 7, Base: "dev", Head: "gemini/tes-1", Labels: []string{"parked", "x", "hold-tests"}}, false, Status{"failure", now.Add(-26 * time.Hour), "FAIL"}, true},
 			{PR{N: 8, Base: "dev", Head: "y"}, true, Status{State: "none"}, true},
 			{PR{N: 9, Base: "main", Head: "dev"}, false, Status{}, false},
 		})
 	want := `lab (o/lab)
 Gemini's cloud is paused; Gemini work waits
+Merge tests are held by the label hold-tests on #7 until ` + now.Add(20*time.Minute).Local().Format("15:04 MST") + `
 
 Builds without a PR yet:
   TES-1     started 1h05m ago, run run1; started again 5m ago, run run2
 
 Open PRs:
-  #7    dev <- gemini/tes-1: failure FAIL, 26h00m ago [parked]
+  #7    dev <- gemini/tes-1: failure FAIL, 26h00m ago [parked, hold-tests]
   #8    dev <- y: none [draft]
   #9    main <- dev: status unreadable
 `

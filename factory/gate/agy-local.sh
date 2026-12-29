@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start a Gemini run on this machine, for when Antigravity's daily cloud time is used up.
 # Runs detached in its own tmux server with a clean environment (no factory keys), in a fresh clone.
+# The time limit for the run starts once the clone is there; the clone has its own.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: agy-local.sh <owner/repo> <prompt-file> <log>   (prints the run id)" >&2; exit 2; }
 AGY=${AGY:-$HOME/.local/bin/agy}
@@ -13,14 +14,20 @@ cp "$2" "$work/prompt"
 cat > "$work/run.sh" <<EOF
 cd "$work" || exit 1
 kids() { local c; for c in \$(pgrep -P "\$1"); do echo "\$c"; kids "\$c"; done; }
-# A run can hang on something it opened, like a game window, so the limit stops everything under it.
-{ sleep ${GEMINI_LOCAL_LIMIT:-3600}
-  touch "$work/capped"
-  all=\$(for p in \$(pgrep -P \$\$ -f -- "$AGY"); do echo "\$p"; kids "\$p"; done)
-  kill \$all; sleep 10; kill -9 \$all; } >/dev/null 2>&1 &
-limit=\$!
-{ gh repo clone "$1" repo -- --quiet && cd repo &&
-  "$AGY" -p "\$(cat ../prompt)" --dangerously-skip-permissions --log-file "$work/agy.log"; echo "exit \$?"; } > "$3" 2>&1
+# A step can hang on something it opened, like a game window, so its limit stops everything under it.
+stop_after() {  # seconds, flag file, command to stop
+  sleep "\$1"; touch "\$2"
+  local all=\$(for p in \$(pgrep -P \$\$ -f -- "\$3"); do echo "\$p"; kids "\$p"; done)
+  kill \$all; sleep 10; kill -9 \$all
+} >/dev/null 2>&1
+cancel() { kill \$(kids "\$1") "\$1" 2>/dev/null; }
+# The file contents come from the copy the merge tests keep, and what that lacks only when it is needed.
+stop_after ${GEMINI_DOWNLOAD_LIMIT:-1200} "$work/slow" "gh repo clone" & limit=\$!
+gh repo clone "$1" repo -- --quiet --filter=blob:none --reference-if-able "$HOME/.factory/catchup/${1##*/}.git" > "$3" 2>&1; got=\$?
+if [ -e "$work/slow" ]; then echo "the download did not finish in time" >> "$3"; wait \$limit; else cancel \$limit; fi
+[ \$got = 0 ] && cd repo || { echo "exit \$got" >> "$3"; rm -rf repo; exit 1; }
+stop_after ${GEMINI_LOCAL_LIMIT:-3600} "$work/capped" "$AGY" & limit=\$!
+{ "$AGY" -p "\$(cat ../prompt)" --dangerously-skip-permissions --log-file "$work/agy.log"; echo "exit \$?"; } >> "$3" 2>&1
 save() {
   cd "$work/repo" 2>/dev/null || return 0
   rm -f .git/index.lock
@@ -31,7 +38,7 @@ save() {
 if [ -e "$work/capped" ]; then
   echo "stopped at the time limit" >> "$3"; wait \$limit
   save >> "$3" 2>&1 || { echo "could not save the unfinished work; it is in $work/repo" >> "$3"; exit 1; }
-else kill \$(kids \$limit) \$limit 2>/dev/null; fi
+else cancel \$limit; fi
 cd "$work" && rm -rf repo
 EOF
 env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" TERM=xterm-256color LANG=en_US.UTF-8 \
