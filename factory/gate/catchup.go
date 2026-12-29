@@ -47,6 +47,7 @@ type CatchUpResult struct {
 	Failed  bool
 	Output  string
 	Seconds int64
+	Notes   []string
 }
 
 func (p *livePR) PassedBefore() string {
@@ -122,6 +123,9 @@ func (v Vendors) runCatchUp(r *Runner, a CatchUp, refresh func() bool) (CatchUpR
 	res.Seconds = int64(time.Since(start) / time.Second)
 	v.w.testing.Unlock()
 	v.w.mu.Lock()
+	for _, note := range res.Notes {
+		r.log(fmt.Sprintf("#%d %s", a.PR.N, note))
+	}
 	return res, refresh()
 }
 
@@ -158,7 +162,19 @@ func catchUp(c Config, origin, token string, a CatchUp) CatchUpResult {
 	if _, err := git("checkout", "-q", "--detach", a.PR.SHA); err != nil {
 		return CatchUpResult{Review: "checkout: " + err.Error()}
 	}
-	return runCheck(c, repo, env, c.runs(fmt.Sprintf("%s-pr%d-%s.tests", c.Name, a.PR.N, short(a.PR.SHA))))
+	logPath := c.runs(fmt.Sprintf("%s-pr%d-%s.tests", c.Name, a.PR.N, short(a.PR.SHA)))
+	if len(c.Keep) == 0 {
+		return runCheck(c, repo, env, logPath)
+	}
+	kept, notes := startKeep(c, repo, env, time.Now())
+	res := runCheck(c, repo, env, logPath)
+	if res.Review == "" && !res.Failed {
+		if err := kept.save(); err != nil {
+			notes = append(notes, "nothing new kept: "+err.Error())
+		}
+	}
+	res.Notes = notes
+	return res
 }
 
 func fetchCopy(c Config, origin, repo, sha string, env []string) error {
