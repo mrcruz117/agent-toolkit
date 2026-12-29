@@ -16,10 +16,10 @@ kids() { local c; for c in \$(pgrep -P "\$1"); do echo "\$c"; kids "\$c"; done; 
 # A run can hang on something it opened, like a game window, so the limit stops everything under it.
 { sleep ${GEMINI_LOCAL_LIMIT:-3600}
   touch "$work/capped"
-  all=\$(for p in \$(pgrep -P \$\$ -f -- "$AGY"); do echo "\$p"; kids "\$p"; done)
+  all=\$(for p in \$(pgrep -P \$\$ -f -- "$AGY|gh repo clone"); do echo "\$p"; kids "\$p"; done)
   kill \$all; sleep 10; kill -9 \$all; } >/dev/null 2>&1 &
 limit=\$!
-{ gh repo clone "$1" repo -- --quiet && cd repo &&
+{ gh repo clone "$1" repo -- --quiet --filter=blob:none --reference-if-able "$HOME/.factory/catchup/$(basename "$1").git" && cd repo &&
   "$AGY" -p "\$(cat ../prompt)" --dangerously-skip-permissions --log-file "$work/agy.log"; echo "exit \$?"; } > "$3" 2>&1
 save() {
   cd "$work/repo" 2>/dev/null || return 0
