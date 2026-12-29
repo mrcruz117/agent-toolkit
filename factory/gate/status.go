@@ -27,10 +27,13 @@ type prLine struct {
 	OK     bool
 }
 
-func renderStatus(out io.Writer, c Config, now time.Time, held bool, builds []BuildRecord, retries map[string]BuildRecord, prs []prLine) {
+func renderStatus(out io.Writer, c Config, now time.Time, held bool, hold Hold, builds []BuildRecord, retries map[string]BuildRecord, prs []prLine) {
 	fmt.Fprintf(out, "%s (%s)\n", c.Name, c.Repo)
 	if held {
 		fmt.Fprintln(out, "Gemini's cloud is paused; Gemini work waits")
+	}
+	if hold.N > 0 {
+		fmt.Fprintf(out, "Merge tests are held by the label %s on #%d until %s\n", holdLabel, hold.N, hold.Until.Local().Format("15:04 MST"))
 	}
 	fmt.Fprintln(out, "\nBuilds without a PR yet:")
 	if len(builds) == 0 {
@@ -63,7 +66,7 @@ func renderStatus(out io.Writer, c Config, now time.Time, held bool, builds []Bu
 			tags = append(tags, "draft")
 		}
 		for _, l := range p.PR.Labels {
-			if l == "parked" || l == "owner-approve" || l == "rereview" || l == "next" {
+			if l == "parked" || l == "owner-approve" || l == "rereview" || l == "next" || l == holdLabel {
 				tags = append(tags, l)
 			}
 		}
@@ -111,7 +114,8 @@ func showStatus(w *World) error {
 			retries[b.Ticket] = r
 		}
 	}
-	renderStatus(os.Stdout, w.c, w.now(), w.c.GeminiLocal && w.held() || !w.c.GeminiLocal && w.cloudHeld(), builds, retries, prs)
+	hold, _ := lastHold(w.holds())
+	renderStatus(os.Stdout, w.c, w.now(), w.c.GeminiLocal && w.held() || !w.c.GeminiLocal && w.cloudHeld(), hold, builds, retries, prs)
 	return nil
 }
 

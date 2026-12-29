@@ -246,12 +246,17 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 			if r.relist != nil && age > reviewsFor {
 				prs = slices.DeleteFunc(slices.Clone(prs), func(p PR) bool { return !isTest(p) })
 			}
-			if i := slices.IndexFunc(prs, func(p PR) bool { return !line || isTest(p) == tests }); i >= 0 {
+			i := slices.IndexFunc(prs, func(p PR) bool { return !line || isTest(p) == tests })
+			if line && tests && i >= 0 && (w.holding && time.Since(w.holdRead) < relistEvery || w.testsHeld(r.log)) {
+				i = -1
+			}
+			if i >= 0 {
 				pr := prs[i]
 				prs = slices.Delete(slices.Clone(prs), i, i+1)
 				return pr, true
 			}
-			if len(prs) == 0 && len(busy) == 0 || !line && r.relist == nil {
+			onlyHeld := w.holding && !slices.ContainsFunc(prs, func(p PR) bool { return !isTest(p) })
+			if (len(prs) == 0 || onlyHeld) && len(busy) == 0 || !line && r.relist == nil {
 				return PR{}, false
 			}
 			w.mu.Unlock()
@@ -272,7 +277,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 			r.record(fmt.Sprintf("# #%d %s<-%s %s %q %s", pr.N, pr.Base, pr.Head, st.State, st.Desc, st.At.UTC().Format(time.RFC3339)))
 		}
 		own := *r
-		own.updated, own.handOver, own.unlabeled = false, false, false
+		own.updated, own.handOver, own.unlabeled, own.held = false, false, false, false
 		own.line, own.tests, own.mustReview = line, tests, toReview[pr.N]
 		if r.relist != nil {
 			own.reviewsUntil = start.Add(reviewsFor)
@@ -293,7 +298,7 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 		if again {
 			w.reviewAgain(pr.N, false)
 		}
-		if own.handOver || own.unlabeled {
+		if own.handOver || own.unlabeled || own.held {
 			delete(handled, pr.N)
 		}
 		if own.handOver {

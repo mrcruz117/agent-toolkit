@@ -17,6 +17,8 @@ type World struct {
 	origin  string
 
 	testingPR int
+	holding   bool
+	holdRead  time.Time
 
 	freed  *sync.Cond
 	again  map[int]bool
