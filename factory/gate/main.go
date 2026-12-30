@@ -102,6 +102,7 @@ func run() int {
 		writeFile(heartbeatPath(dir, name), fmt.Sprintf("%d\n", time.Now().Unix()))
 	}
 	hung := ""
+	progress := func() {}
 	if dry {
 		logf = func(s string) { record = append(record, "log "+s) }
 	} else {
@@ -111,13 +112,17 @@ func run() int {
 		}
 		defer l.release()
 		hung = h
+		progress = func() {
+			l.renew(time.Now())
+			writeFile(donePath(dir, name), fmt.Sprintf("%d\n", time.Now().Unix()))
+		}
 		go keepBeating(heartbeatPath(dir, name), time.Minute)
 	}
 	alertsPath := filepath.Join(dir, "alerts-"+name+".json")
 	prev, _ := os.ReadFile(alertsPath)
 	alerts := newAlerts(prev)
 	if hung != "" {
-		alerts.surprise("a gate pass ran for over 90 minutes", fmt.Sprintf("Process %s still held the lock, so a new pass took over. Check what it is stuck on.", hung))
+		alerts.surprise("a gate pass was stuck for over 90 minutes", fmt.Sprintf("Process %s finished nothing in that time and still held the lock, so a new pass took over. Check what it is stuck on.", hung))
 	}
 	ts := &tokenSource{c: c}
 	refresh := func() bool {
@@ -151,7 +156,7 @@ func run() int {
 	w := &World{c: c, gh: newGitHub(githubAPI, func() string { return ts.tok }), lin: newLinear("https://api.linear.app/graphql", c.LinearKey), now: time.Now, alerts: alerts}
 	w.gh.onErr = func(what string, err error) { alerts.apiError("GitHub", what, err) }
 	w.lin.onErr = func(what string, err error) { alerts.apiError("Linear", what, err) }
-	r := &Runner{w: w, log: logf, dry: dry, vendor: Vendors{w}, record: func(s string) { record = append(record, s) }}
+	r := &Runner{w: w, log: logf, dry: dry, vendor: Vendors{w}, progress: progress, record: func(s string) { record = append(record, s) }}
 	r.review = func(a Review) (ReviewResult, bool) { return r.vendor.runReview(r, a, refresh) }
 	r.catchUp = func(a CatchUp) (CatchUpResult, bool) { return r.vendor.runCatchUp(r, a, refresh) }
 	pass(r, refresh)
@@ -171,6 +176,24 @@ func pass(r *Runner, refresh func() bool) {
 	w, c := r.w, r.w.c
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	chores(r)
+	prs, err := w.openPRs()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339), "open PRs:", err)
+	}
+	w.mu.Unlock()
+	if c.ReviewsAtOnce > 1 && !r.dry {
+		r.relist = w.openPRs
+		r.chores = func() { chores(r) }
+	}
+	runPRs(r, prs, refresh)
+	w.mu.Lock()
+	r.run(decideArchive(c, w.archiveFacts()))
+	r.run(decideGeminiWaiting(c, w.now(), w.geminiWaitingLast()))
+}
+
+func chores(r *Runner) {
+	w, c := r.w, r.w.c
 	if f, ok := w.upkeepFacts(); ok {
 		r.run(decideUpkeep(c, f))
 	}
@@ -188,25 +211,14 @@ func pass(r *Runner, refresh func() bool) {
 		}
 		r.run(decideBuildWatch(c, w.now(), b, heads, liveBuild{w, b}))
 	}
-	prs, err := w.openPRs()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339), "open PRs:", err)
-	}
-	w.mu.Unlock()
-	if c.ReviewsAtOnce > 1 && !r.dry {
-		r.relist = w.openPRs
-	}
-	runPRs(r, prs, refresh)
-	w.mu.Lock()
-	r.run(decideArchive(c, w.archiveFacts()))
-	r.run(decideGeminiWaiting(c, w.now(), w.geminiWaitingLast()))
 }
 
 var (
 	relistEvery = time.Minute
+	choresEvery = 2 * time.Minute
 	pollEvery   = time.Second
-	reviewsFor  = 40 * time.Minute
-	testsFor    = 70 * time.Minute
+	reviewsFor  = 3 * time.Hour
+	testsFor    = 3*time.Hour + 30*time.Minute
 )
 
 func runPRs(r *Runner, prs []PR, refresh func() bool) {
@@ -227,8 +239,10 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 	}
 	byRank := func(a, b PR) int { return rank(a) - rank(b) }
 	slices.SortStableFunc(prs, byRank)
-	start, listed := time.Now(), time.Now()
+	start, listed, chored := time.Now(), time.Now(), time.Now()
 	handled, busy := map[int]string{}, map[int]bool{}
+	handledAt := map[int]time.Time{}
+	lookAgain := c.ErrorRetry + time.Minute
 	key := func(p PR) string { return fmt.Sprint(p.N, p.SHA, p.Base, p.Labels) }
 	take := func(tests bool) (PR, bool) {
 		for {
@@ -236,10 +250,14 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 			if r.relist != nil && (age > testsFor || line && !tests && age > reviewsFor) {
 				return PR{}, false
 			}
+			if r.chores != nil && time.Since(chored) >= choresEvery && refresh() {
+				chored = time.Now()
+				r.chores()
+			}
 			if r.relist != nil && time.Since(listed) >= relistEvery && refresh() {
 				listed = time.Now()
 				if fresh, err := r.relist(); err == nil {
-					prs = slices.DeleteFunc(fresh, func(p PR) bool { return busy[p.N] || handled[p.N] == key(p) })
+					prs = slices.DeleteFunc(fresh, func(p PR) bool { return busy[p.N] || handled[p.N] == key(p) && time.Since(handledAt[p.N]) <= lookAgain })
 					slices.SortStableFunc(prs, byRank)
 				}
 			}
@@ -265,8 +283,13 @@ func runPRs(r *Runner, prs []PR, refresh func() bool) {
 		}
 	}
 	handle := func(pr PR, tests bool) (PR, bool) {
-		handled[pr.N], busy[pr.N] = key(pr), true
-		defer delete(busy, pr.N)
+		handled[pr.N], handledAt[pr.N], busy[pr.N] = key(pr), time.Now(), true
+		defer func() {
+			delete(busy, pr.N)
+			if r.progress != nil {
+				r.progress()
+			}
+		}()
 		if !refresh() {
 			prs = nil
 			return PR{}, false
