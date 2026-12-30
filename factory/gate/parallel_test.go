@@ -363,3 +363,55 @@ func TestLabelPutBackInTheSamePass(t *testing.T) {
 		}
 	}
 }
+
+func TestAFreePlaceNeverWaitsForTheSlowestReview(t *testing.T) {
+	oldEvery, oldChores := relistEvery, choresEvery
+	relistEvery, choresEvery = 20*time.Millisecond, 50*time.Millisecond
+	defer func() { relistEvery, choresEvery = oldEvery, oldChores }()
+	f := &fakeAPI{reply: func(m, p, b string) (int, string) {
+		switch {
+		case m == "GET" && (strings.HasSuffix(p, "/statuses") || strings.HasSuffix(p, "/files") || strings.HasSuffix(p, "/comments") || strings.HasSuffix(p, "/reviews")):
+			return 200, "[]"
+		case strings.Contains(p, "/compare/"):
+			return 200, `{"behind_by":0,"merge_base_commit":{"sha":"base1"}}`
+		case strings.HasPrefix(p, "/repos/own/lab/issues/"):
+			return 200, `{"number":1,"title":"t","body":"b"}`
+		}
+		return 200, "{}"
+	}}
+	r, _ := testRunner(t, f)
+	r.log = func(string) {}
+	r.w.c.Tracker, r.w.c.ReviewsAtOnce, r.w.c.ErrorRetry = "github", 2, 300*time.Millisecond-time.Minute
+	pr := func(n int) PR { return PR{N: n, SHA: fmt.Sprint(n, "a"), Base: "dev", Head: "b", Body: "Ticket: #1"} }
+	open := []PR{pr(1), pr(2)}
+	r.relist = func() ([]PR, error) { return slices.Clone(open), nil }
+	chores, finished := 0, 0
+	r.chores = func() { chores++ }
+	r.progress = func() { finished++ }
+	slow, during := false, map[int]int{}
+	r.review = func(a Review) (ReviewResult, bool) {
+		if slow {
+			during[a.PR.N]++
+		}
+		wait := 50 * time.Millisecond
+		if a.PR.N == 1 {
+			slow, wait = true, 1500*time.Millisecond
+		}
+		r.w.mu.Unlock()
+		time.Sleep(wait)
+		r.w.mu.Lock()
+		if a.PR.N == 1 {
+			slow, open = false, nil
+		} else if len(open) == 2 {
+			open = append(open, pr(3))
+		}
+		return ReviewResult{}, false
+	}
+	runPRs(r, slices.Clone(open), func() bool { return true })
+	if during[2] < 2 || during[3] < 1 {
+		t.Errorf("reviews beside the slow one: %v; want #2 looked at again and #3 started", during)
+	}
+	if chores < 3 || finished < 4 {
+		t.Errorf("beside the slow review: %d chores, %d signs of progress", chores, finished)
+	}
+}

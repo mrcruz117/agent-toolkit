@@ -25,6 +25,8 @@ type Runner struct {
 	relist  func() ([]PR, error)
 
 	reviewsUntil time.Time
+	chores       func()
+	progress     func()
 	line, tests  bool
 	handOver     bool
 	unlabeled    bool
